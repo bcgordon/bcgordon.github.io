@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Brew House</title>
+<meta name="claude:search" content="A realistic three-floor office in an old brewery that you can walk through: limestone walls, glass, and a glass elevator that runs up through two old copper vats, with Minneapolis across the river. Reception and a tap room on the first floor, four offices, a coffee bar and a conference room on the second, a private office with a balcony on the third. Walk with keyboard, mouse or touch, or in a VR headset where the browser supports it.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400..700&family=Zilla+Slab:wght@600&display=swap">
+<style>
+:root{--ink:#231a14;--paper:#f4e9d8;--copper:#e39a5f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:var(--paper);font:16px/1.5 "Public Sans",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;outline:none;cursor:grab}
+canvas.over{cursor:pointer}canvas:active{cursor:grabbing}
+.scope::after{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at center,transparent 0 44vmin,#0c0907 45vmin)}
+button{font:600 16px/1.2 "Public Sans",system-ui,sans-serif;color:var(--paper);background:none;border:0;border-radius:6px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{background:#ffffff1f}button:focus-visible{outline:3px solid var(--copper);outline-offset:-3px}
+button[aria-current=true]{background:var(--paper);color:var(--ink)}
+#dock{position:fixed;z-index:2;left:12px;right:12px;bottom:16px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.bar{pointer-events:auto;display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:6px;border-radius:10px;background:#231a14e6;max-width:100%}
+#vr{background:var(--copper);color:var(--ink)}
+#help{position:fixed;left:16px;top:16px;max-width:min(340px,calc(100vw - 32px));padding:14px 16px;border-radius:10px;background:#231a14e6}
+#help p{margin:0 0 4px}#help button{margin:6px 0 0 -16px}
+#show{position:fixed;left:16px;top:16px;background:#231a14e6}
+#start{position:fixed;z-index:3;inset:0;display:grid;grid-template-rows:minmax(0,1fr) auto;background:var(--ink);transition:opacity .5s}
+#start img{width:100%;height:100%;object-fit:cover;display:block}
+#start div{padding:clamp(20px,4vw,44px)}
+h1{font:600 clamp(34px,6vw,56px)/1.05 "Zilla Slab",Georgia,serif;margin:0 0 8px}
+#msg{margin:0 0 14px;min-height:1.5em;max-width:62ch}
+#go{background:var(--paper);color:var(--ink);padding:0 24px}#go:hover{background:#fff}
+progress{appearance:none;width:min(340px,100%);height:8px;border:0;border-radius:4px;background:#ffffff33;overflow:hidden;display:block}
+progress::-webkit-progress-bar{background:none}progress::-webkit-progress-value{background:var(--copper)}progress::-moz-progress-bar{background:var(--copper)}
+[hidden]{display:none!important}
+@media(max-width:600px){button{padding:0 11px;font-size:15px}}
+@media(prefers-reduced-motion:reduce){#start{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="The Brew House in 3D"></canvas>
+<div id="help" hidden>
+<p id="how"></p>
+<button id="hide">Got it</button>
+</div>
+<button id="show" hidden>How to move</button>
+<div id="dock">
+<div class="bar" id="tools" hidden>
+<button id="stand" hidden>Stand up</button><button id="unscope" hidden>Step back from the telescope</button>
+<span id="slides" hidden><button id="prev">Back</button><button id="next">Next slide</button><button id="load">Use my pictures</button></span>
+<input id="file" type="file" accept="image/*" multiple hidden>
+</div>
+<nav class="bar" id="rooms" hidden>
+<button data-floor="0">1 Lobby</button><button id="taps">Tap room</button><button data-floor="1">2 Offices</button><button id="meet">Conference room</button><button data-floor="2">3 Your office</button><button id="light">Evening</button><button id="vr" hidden>Enter VR</button>
+</nav>
+</div>
+<div id="start">
+<img src="poster.jpg" alt="A glass elevator rising through a big copper brewing vat between limestone walls">
+<div><h1>The Brew House</h1><p id="msg">Bringing in the limestone</p><progress id="bar" max="1" value="0"></progress><button id="go" hidden>Walk in</button></div>
+</div>
+<script>
+addEventListener("error", e => {   // the 3D view could not start at all
+  if (window.house) return;
+  document.getElementById("bar").hidden = true;
+  document.getElementById("msg").textContent = "This browser could not start the 3D view. Try Chrome or Safari with hardware acceleration turned on.";
+}, true);
+</script>
+<script type="importmap">{"imports":{"three":"./three/three.module.js"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
