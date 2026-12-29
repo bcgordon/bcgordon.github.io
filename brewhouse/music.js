@@ -105,7 +105,7 @@ export function music(screen, { say, hushVideo, ask }) { // ask: for when the mu
     drawPlayer(); ui.done();
   }
   pickTab(0); level(); 
-  const me = { get waiting() { return waiting; }, el, toggle, step, typed, draw, deaf() { listening = false; }, quiet() { if (waiting) halt(); else if (!el.paused) el.pause(); }, get song() { return song(); }, get playing() { return playing(); }, get home() { return home; }, ritual: null,
+  const me = { get waiting() { return waiting; }, el, toggle, step, typed, draw, deaf() { listening = false; }, quiet() { if (waiting) halt(); else if (!el.paused) el.pause(); }, get song() { return song(); }, get playing() { return playing(); }, get home() { return home; }, ritual: null, tunes: TUNES, playAlbum(m, rec) { place = 'office'; return playAlbum(m, rec); }, playHouse(m, rec) { place = 'office'; playHouse(m, rec); }, get along() { const d = el.duration; return queue.length ? (at + (d > 0 ? time() / d : 0)) / queue.length : 0; },
     coverOf(m) { const t = m && !m.house && (m.parentThumb || cover(m)); return t && hasArt(t) ? art(t, 400, 400) : null; },
     hear(levels) { ears = levels; level(); }, move(to) { if (place === to) return; place = to; listening = false; if (to) wake(); }, playAt(to) { place = to; toggle(); }, // hear: how loud each of the two players is where you stand
     attach(m, size) { m.material.map = ui.map; m.material.needsUpdate = true; Object.assign(m.userData, { rows: ui.rows, size }); } }; return me;

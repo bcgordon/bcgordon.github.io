@@ -2,9 +2,12 @@
 // The model (house-0.bin, house-1.bin, house.json, t/light-*.jpg) comes from the Blender scene brew.py by way of bakeb.py; the pictures in t/ from texb.py and city.py.
 // Units are metres. Scene data is z-up (x, y, height); three.js is y-up, so (x, y, h) becomes (x, h, -y).
 import * as THREE from 'three';
+import { surface, glass as glassMat, lighting, U as LU, SETTINGS, SKIES } from './lights.js';
+import { desk as makeDesk } from './desk.js';
 import { computer } from './computer.js';
 import { music as player } from './music.js';
 import { panel } from './panel.js';
+import { vinyl } from './vinyl.js';
 
 const $ = id => document.getElementById(id);
 const EYE = 1.65, SIT_EYE = 1.2, WALK = 2.4, RUN = 4.8, LEVEL = [0, 4.6, 9.2], SHAFT = { x: 0, y: -1.6 };
@@ -21,9 +24,8 @@ THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars
   'vec3 CustomToneMapping( vec3 color ) { return color; }',
   'vec3 CustomToneMapping( vec3 color ) { vec3 c=AgXToneMapping(color); c=pow(c,vec3(1.12))*1.08; return clamp(mix(vec3(dot(c,vec3(.2126,.7152,.0722))),c,1.04),0.,1.); }');
 renderer.toneMapping = THREE.CustomToneMapping;
-const EXPOSURE = { day: 1.9, dusk: 2.5 };
 renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor');
-const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(68, 1, .05, 600), rig = new THREE.Group();
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(68, 1, .08, 600), rig = new THREE.Group();
 rig.add(camera); scene.add(rig);
 
 // ---------- loading, with real progress
@@ -44,98 +46,57 @@ async function picture(name, { color = true, repeat = true, mip = true, shrink =
   t.needsUpdate = true; return t;
 }
 
-// ---------- materials. The light is worked out ahead of time, once for morning and once for evening; the app only mixes the two.
+// ---------- materials. The light is worked out ahead of time; lights.js adds it up.
 const LOOKS = {   // size: metres one picture covers. Colors are stored around 60% grey and multiplied by the color wanted.
   stone: { size: 3, rough: .9, bump: .95 }, plaster: { size: 1.7, rough: .9, bump: .7 }, brick: { size: .92, rough: .88, bump: .8 }, concrete: { size: 2.6, rough: .42, bump: .25 }, planks: { size: 1.5, rough: .55, bump: .7 }, herring: { size: 1.5, rough: .42, bump: .5 },
   oak: { size: 1.1, rough: .55, bump: .5 }, walnut: { size: 1.1, rough: .42, bump: .4 }, copper: { size: 1.3, rough: .25, bump: .12, metal: 1 }, cobble: { size: 1.6, rough: .85, bump: .8 }, linen: { size: .5, rough: .95, bump: .8 }, leather: { size: .6, rough: .5, bump: .6 },
 };
 const PLAIN = { brass: { roughness: .24, metalness: 1 }, chrome: { roughness: .2, metalness: 1 }, paint: { roughness: .45 }, flat: { roughness: .6 }, bottle: { roughness: .08 } };
-const U = { dusk: { value: 0 }, sunView: { value: new THREE.Vector3() }, upView: { value: new THREE.Vector3() }, t: { value: 0 } };
-const STORED_LIGHT = /* glsl */`
-  #ifdef POINT_LIGHT
-    vec3 dayL = vDay * 3., duskL = vDusk * 1.5;
-  #else
-    vec3 dayL = texture2D( lightMap, vLightMapUv ).rgb * 3., duskL = texture2D( duskMap, vLightMapUv ).rgb * 1.5;
-  #endif
-  #ifdef USE_NORMALMAP   // where the bumps are finer than a pixel they make a rougher surface, not a sparkling one
-    vec3 fx = dFdx( geometryNormal ), fy = dFdy( geometryNormal ); material.roughness = sqrt( min( 1., material.roughness * material.roughness + min( ( dot( fx, fx ) + dot( fy, fy ) ) * .5, .18 ) ) );
-  #endif
-  vec3 stored = mix( dayL * 2.1 + duskL * .7, duskL * 1.7, dusk );
-  #ifdef USE_NORMALMAP
-    float level0 = dot(dayL, vec3(.3,.6,.1)) * (1. - dusk);
-    float sunny = smoothstep(.45, 1., level0), flatSun = max(dot(nonPerturbedNormal, sunView), .25);
-    float bumpSun = clamp(max(dot(geometryNormal, sunView), 0.) / flatSun, .3, 1.7);
-    float bumpSky = 1. + .6 * (dot(geometryNormal, upView) - dot(nonPerturbedNormal, upView)) + .5 * (dot(geometryNormal, geometryViewDir) - dot(nonPerturbedNormal, geometryViewDir));
-    stored *= mix(bumpSky, bumpSun, sunny * .8);
-  #endif
-  float level = dot(stored, vec3(.3,.6,.1));
-  irradiance += stored * PI;
-  #ifdef USE_ENVMAP
-  radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * mix( clamp( .25 + level * 1.6, .25, 1. ), 1.5, step( .5, metalnessFactor ) );
-  #endif
-`;
-function storedLight(m, perPoint, duskMap) {
-  m.onBeforeCompile = s => {
-    s.uniforms.dusk = U.dusk; s.uniforms.sunView = U.sunView; s.uniforms.upView = U.upView; if (duskMap) s.uniforms.duskMap = { value: duskMap };
-    if (perPoint) {
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 day; attribute vec3 eve; varying vec3 vDay; varying vec3 vDusk;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvDay = pow(day, vec3(2.2)); vDusk = pow(eve, vec3(2.2));');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n#define POINT_LIGHT\nvarying vec3 vDay; varying vec3 vDusk;');
-    }
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float dusk; uniform sampler2D duskMap; uniform vec3 sunView; uniform vec3 upView;').replace('#include <lights_fragment_maps>', STORED_LIGHT);
-  };
-  m.customProgramCacheKey = () => 'stored' + perPoint;
-  return m;
-}
-const glows = [];
-const glassMat = () => {   // reflections only, laid over what is behind
-  const m = new THREE.MeshStandardMaterial({ color: '#000', roughness: .04, metalness: 0, side: THREE.DoubleSide, transparent: true, depthWrite: false, premultipliedAlpha: true, envMapIntensity: .9 });
-  m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'gl_FragColor = vec4( outgoingLight, .05 );'); }; m.customProgramCacheKey = () => 'glass'; m.userData.glass = true;
-  m.blending = THREE.CustomBlending; m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor; return m;
-};
+const U = { dusk: { value: 0 }, dark: { value: 0 }, t: { value: 0 } };   // how far evening, and then night, has come
+let L = null;   // the lamps
 
 // ---------- the house
-const G = {}, tex = {}, photos = [], envs = {}; let grid, seats, hots, H;
+const G = {}, tex = {}, photos = [], envs = []; let grid, seats, hots, H;
 for (const n of ['SH', 'L1', 'L2', 'L3', 'CAB', 'BOOK', 'OUT']) { G[n] = new THREE.Group(); scene.add(G[n]); }
 const floorGroup = n => G['L' + (n + 1)];
 async function build() {
   H = JSON.parse(await (await load('house.json')).text()); all = H.bytes || all; const has = H.has, jobs = [], names = [...new Set(H.parts.map(p => p.photo ? p.mat : p.mat.split('|')[0]))];
   const want = (key, name, o) => jobs.push(picture(name, o).then(t => { tex[key] = t; }));
   jobs.push(Promise.all([0, 1].map(i => load(`house-${i}.bin`).then(b => b.arrayBuffer()))).then(([a, b]) => { const u = new Uint8Array(a.byteLength + b.byteLength); u.set(new Uint8Array(a)); u.set(new Uint8Array(b), a.byteLength); tex.buf = u.buffer; }));
-  for (const g of ['SH', 'L1', 'L2', 'L3']) for (const s of ['day', 'dusk']) want(`light-${s}-${g}`, `light-${s}-${g}.jpg`, { repeat: false });
+  for (const g of ['SH', 'L1', 'L2', 'L3']) for (const s of ['day', 'la', 'lb']) want(`light-${s}-${g}`, `light-${s}-${g}.jpg`, { repeat: false });
   for (const s of ['day', 'dusk']) { want('front-' + s, `city-${s}-front.jpg`, { repeat: false, shrink: small ? .6 : 1 }); want('rest-' + s, `city-${s}-rest.jpg`, { repeat: false, shrink: small ? .5 : 1 }); }
   want('waves', 'waves.jpg', { color: false });
   for (const n of names) {
     if (LOOKS[n]) { want(n, n + '.jpg'); want(n + '_n', n + '_n.jpg', { color: false }); } else if (has[n]) { const f = n.replace(/[|.]/g, '_'); want(n, f + (n.includes('leaves') ? '.webp' : '.jpg')); if (has[n].includes('nor')) want(n + '_n', f + '_n.jpg', { color: false }); if (has[n].includes('arm')) want(n + '_r', f + '_r.jpg', { color: false }); }
   }
   await Promise.all(jobs); const buf = tex.buf; delete tex.buf;
+  L = lighting(renderer, H, LEVEL); const lightOf = {}; for (const g of ['SH', 'L1', 'L2', 'L3']) lightOf[g] = L.picture(g, ...['day', 'la', 'lb'].map(s => tex[`light-${s}-${g}`]));
   const made = {}, glass = glassMat();
   const material = p => {
-    const [look, hex] = p.mat.split('|'), lm = p.kind === 'lm', key = p.mat + p.kind + (lm ? p.group : ''); if (made[key]) return made[key];
-    if (p.kind === 'glass') return glass;
-    if (p.kind === 'glow') { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(hex) }); m.userData.base = hex === '#ff6a3d' ? new THREE.Color('#ffa07a').multiplyScalar(2.6) : new THREE.Color(hex); glows.push(m); return made[key] = m; }
-    const L = LOOKS[look], o = { roughness: .5, metalness: 0, side: THREE.DoubleSide };
-    if (p.photo) {
-      Object.assign(o, { map: tex[p.mat], normalMap: tex[p.mat + '_n'] || null, roughness: tex[p.mat + '_r'] ? 1 : .7, roughnessMap: tex[p.mat + '_r'] || null, metalnessMap: tex[p.mat + '_r'] || null, metalness: tex[p.mat + '_r'] && /arm-modern|coffee|side-tall|stool|brass|steel|pendant|lounge/.test(p.mat) ? 1 : 0 });
-      if (p.mat.includes('leaves')) { o.alphaTest = .45; o.alphaToCoverage = true; }
-      if (/_glass$/.test(p.mat)) return made[key] = glass;
-    } else if (L) {
-      const map = tex[look].clone(), nor = tex[look + '_n'].clone(); map.repeat.setScalar(1 / L.size); nor.repeat.setScalar(1 / L.size);
-      Object.assign(o, { map, normalMap: nor, normalScale: new THREE.Vector2(L.bump, L.bump), roughness: L.rough, metalness: L.metal || 0, color: new THREE.Color(lm ? hex : L.metal ? '#e2935f' : '#fff').multiplyScalar(1 / .6) });
-    } else { Object.assign(o, PLAIN[look] || {}); if (look === 'brass') o.color = new THREE.Color('#c79a4b'); if (look === 'chrome') o.color = new THREE.Color('#c9ccce'); if (look === 'paint') { o.color = new THREE.Color('#fff'); } }
-    if (lm) { o.lightMap = tex['light-day-' + p.group]; o.lightMap.channel = 1; o.lightMap.anisotropy = 8; }
-    const m = storedLight(new THREE.MeshStandardMaterial(o), !lm, lm ? tex['light-dusk-' + p.group] : null); if (lm) m.envMapIntensity = look === 'concrete' || look === 'herring' || look === 'planks' ? .8 : .45; return made[key] = m;
+    const [look, hex] = p.mat.split('|'), lm = p.kind === 'lm', key = p.mat + p.kind + (p.two ? '2' : '') + (lm ? p.group : ''); if (made[key]) return made[key];
+    if (p.kind === 'glass' || /_glass$/.test(p.mat)) return glass;
+    if (p.kind === 'glow') return made[key] = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const o = { light: lm ? 'picture' : 'points', lightMap: lm ? lightOf[p.group] : null, two: !!p.two }, K = LOOKS[look];
+    if (p.photo) { const cut = p.mat.includes('leaves'), metal = /arm-modern|coffee|side-tall|stool|brass|steel|pendant|lounge/.test(p.mat); Object.assign(o, { map: tex[p.mat], bumps: tex[p.mat + '_n'], scan: !cut && !!tex[p.mat + '_n'], arm: cut ? null : tex[p.mat + '_r'], shine: metal ? 1 : 0, rough: .7, cut }); }
+    else if (K) Object.assign(o, { map: tex[look], size: K.size, color: lm ? hex : K.metal ? '#e8a27c' : '#fff', k: 1 / .6, rough: K.rough, metal: !!K.metal, bumps: tex[look + '_n'], bump: K.bump, relief: /stone|brick|cobble/.test(look), floor: lm && /concrete|herring|planks/.test(look) });
+    else { const q = PLAIN[look] || {}; Object.assign(o, { rough: q.roughness ?? .6, metal: !!q.metalness, color: look === 'brass' ? '#c79a4b' : look === 'chrome' ? '#c9ccce' : lm ? hex : '#fff' }); }
+    return made[key] = surface(o);
   };
   for (const p of H.parts) {
     const g = new THREE.BufferGeometry(), f32 = ([at, n]) => new Float32Array(buf, at, n), u8 = ([at, n]) => new Uint8Array(buf, at, n);
-    g.setAttribute('position', new THREE.BufferAttribute(f32(p.pos), 3)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, ...p.idx), 1)); g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(buf, ...p.nor), 3, true));
-    if (p.uv) g.setAttribute('uv', new THREE.BufferAttribute(f32(p.uv), 2)); if (p.luv) g.setAttribute('uv1', new THREE.BufferAttribute(f32(p.luv), 2));
-    if (p.day) { g.setAttribute('day', new THREE.BufferAttribute(u8(p.day), 3, true)); g.setAttribute('eve', new THREE.BufferAttribute(u8(p.dusk), 3, true)); }
+    const four = q => { const a = u8(q), n = a.length / 3, o = new Uint8Array(n * 4); for (let i = 0, j = 0; i < a.length; i += 3, j += 4) { o[j] = a[i]; o[j + 1] = a[i + 1]; o[j + 2] = a[i + 2]; } return o; };   // graphics chips read fours quicker than threes
+    g.setAttribute('position', new THREE.BufferAttribute(f32(p.pos), 3)); g.setIndex(new THREE.BufferAttribute(p.pos[1] / 3 < 65536 ? new Uint16Array(new Uint32Array(buf, ...p.idx)) : new Uint32Array(buf, ...p.idx), 1)); g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(four(p.nor).buffer), 4, true));
+    if (p.uv) g.setAttribute('uv', new THREE.BufferAttribute(f32(p.uv), 2)); if (p.luv) g.setAttribute('luv', new THREE.BufferAttribute(f32(p.luv), 2)); if (p.day) for (const k of ['tint', 'day', 'la', 'lb']) g.setAttribute(k, new THREE.BufferAttribute(four(p[k]), 4, true));
+    if (p.kind === 'glow') L.bulb(g, p.mat.split('|')[1], p.group === 'OUT'); L.add(p, g, p.group[0] === 'L' ? +p.group[1] - 1 : -1);
     const m = new THREE.Mesh(g, material(p)); m.name = p.group + ' ' + p.mat; m.renderOrder = p.kind === 'glass' ? 6 : p.mat.includes('leaves') ? 1 : 0; G[p.group].add(m); if (p.photo && p.group[0] === 'L') { m.userData.floor = +p.group[1] - 1; photos.push(m); }
   }
   // the bookcase turns on its left-hand edge
   const [hx, hy, hz] = H.hinge; for (const m of G.BOOK.children) m.position.set(-hx, -hz, hy); G.BOOK.position.set(hx, hz, -hy);
   seats = H.seats.map(({ at: [x, y, z, dx, dy], floor }) => ({ x, y, z, l: +floor[1] - 1, yaw: Math.atan2(-dx, dy) }));
   hots = H.hots.map(h => ({ ...h, l: +h.setup[1] - 1, box: new THREE.Box3().setFromPoints([v3(...h.lo), v3(...h.hi)]) }));
+  for (const [fix] of L.levels) {   // every lamp you can reach with a pointer
+    const at = L.lamps.filter(q => q.fix === fix), b = new THREE.Box3().setFromPoints(at.map(q => v3(q.x, q.y, q.h))), hang = at[0].g === 1; b.expandByVector(new THREE.Vector3(.2, hang ? .24 : .16, .2)); hots.push({ id: 'lamp', lamp: fix, l: at[0].l, box: b });
+  }
   grid = H.grid; const n = grid.nx * grid.ny; for (const s in grid.sets) grid.sets[s] = grid.sets[s].map(at => new Uint8Array(buf, at, n));
 }
 
@@ -152,15 +113,15 @@ function floorAt(x, y, l = me.l) {   // height above this floor, or null where y
 const rawAt = (x, y, l = me.l) => { const c = cell(x, y), r = mapOf(l)[1]; return c < 0 || r[c] === 255 ? null : r[c] / 100; };
 
 // ---------- out of the windows: wrap-round pictures of the city, a sharper one ahead, and the river in front
-const CITY = /* glsl */`uniform sampler2D restDay, restDusk, frontDay, frontDusk, scopeDay, scopeDusk; uniform float dusk, scoped;
-  vec3 two(sampler2D a, sampler2D b, vec2 uv, vec2 gx, vec2 gy){ vec3 c=vec3(0.); if(dusk<.999) c+=textureGrad(a,uv,gx,gy).rgb*(1.-dusk)*.9; if(dusk>.001) c+=textureGrad(b,uv,gx,gy).rgb*dusk*.62; return c*1.6; }
+const CITY = /* glsl */`uniform sampler2D restDay, restDusk, restDark, frontDay, frontDusk, frontDark, scopeDay, scopeDusk, scopeDark; uniform float dusk, dark, scoped;
+  vec3 mixed(sampler2D a, sampler2D b, sampler2D n, vec2 uv, vec2 gx, vec2 gy){ vec3 c=vec3(0.); if(dusk<.999) c+=textureGrad(a,uv,gx,gy).rgb*(1.-dusk)*1.44; if(dusk>.001&&dark<.999) c+=textureGrad(b,uv,gx,gy).rgb*dusk*(1.-dark)*.99; if(dark>.001) c+=textureGrad(n,uv,gx,gy).rgb*dark*.62; return c; }
   vec3 cityAt(vec3 d){ float lon=atan(d.x,-d.z), lat=asin(clamp(d.y,-1.,1.)); vec2 a=vec2(lon,lat)*57.29578; vec2 gx=dFdx(a), gy=dFdy(a); if(abs(gx.x)>90.) gx.x=0.; if(abs(gy.x)>90.) gy.x=0.;
-    if(scoped>.5 && a.x>-17.9 && a.x<7.9 && a.y>-.9 && a.y<9.9) return two(scopeDay,scopeDusk,(a+vec2(18.,1.))/vec2(26.,11.),gx/vec2(26.,11.),gy/vec2(26.,11.));
-    if(abs(a.x)<69.8 && a.y>-11.8 && a.y<37.8) return two(frontDay,frontDusk,(a+vec2(70.,12.))/vec2(140.,50.),gx/vec2(140.,50.),gy/vec2(140.,50.));
-    return two(restDay,restDusk,(a+vec2(180.,30.))/vec2(360.,120.),gx/vec2(360.,120.),gy/vec2(360.,120.)); }`;
+    if(scoped>.5 && a.x>-17.9 && a.x<7.9 && a.y>-.9 && a.y<9.9) return mixed(scopeDay,scopeDusk,scopeDark,(a+vec2(18.,1.))/vec2(26.,11.),gx/vec2(26.,11.),gy/vec2(26.,11.));
+    if(abs(a.x)<69.8 && a.y>-11.8 && a.y<37.8) return mixed(frontDay,frontDusk,frontDark,(a+vec2(70.,12.))/vec2(140.,50.),gx/vec2(140.,50.),gy/vec2(140.,50.));
+    return mixed(restDay,restDusk,restDark,(a+vec2(180.,30.))/vec2(360.,120.),gx/vec2(360.,120.),gy/vec2(360.,120.)); }`;
 const cityUniforms = {};
 function city() {
-  Object.assign(cityUniforms, { restDay: { value: tex['rest-day'] }, restDusk: { value: tex['rest-dusk'] }, frontDay: { value: tex['front-day'] }, frontDusk: { value: tex['front-dusk'] }, scopeDay: { value: null }, scopeDusk: { value: null }, scoped: { value: 0 }, dusk: U.dusk, waves: { value: tex.waves }, t: U.t });
+  Object.assign(cityUniforms, { restDay: { value: tex['rest-day'] }, restDusk: { value: tex['rest-dusk'] }, frontDay: { value: tex['front-day'] }, frontDusk: { value: tex['front-dusk'] }, restDark: { value: null }, frontDark: { value: null }, scopeDay: { value: null }, scopeDusk: { value: null }, scopeDark: { value: null }, scoped: { value: 0 }, dusk: U.dusk, dark: U.dark, waves: { value: tex.waves }, t: U.t });
   const vert = 'varying vec3 w; void main(){ vec4 p=modelMatrix*vec4(position,1.); w=p.xyz; gl_Position=projectionMatrix*viewMatrix*p; }', end = '\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n', eye = 'const vec3 C=vec3(0.,6.2,-8.);';
   const dome = new THREE.Mesh(new THREE.SphereGeometry(260, 64, 40), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: cityUniforms, vertexShader: vert, fragmentShader: `varying vec3 w; ${CITY} ${eye} void main(){ gl_FragColor=vec4(cityAt(normalize(w-C)),1.); ${end}}` }));
   dome.position.set(0, 6.2, -8); dome.renderOrder = 4; scene.add(dome);
@@ -169,24 +130,33 @@ function city() {
     void main(){ vec3 v=cameraPosition-w; float far=length(v); v/=far; vec2 p=w.xz; if(length(w-C)>259.) discard;
       vec2 n=wv(p/13.+t*vec2(.010,.004))+wv(p.yx/8.3+t*vec2(-.008,.011))*.8+wv(p/39.+t*vec2(.005,-.003))*.9; n*=.24/(1.+far*.022);
       vec3 N=normalize(vec3(n.x,1.,-n.y)), r=reflect(-v,N); r.y=abs(r.y)+.012; float f=.03+.97*pow(1.-max(dot(N,v),0.),5.);
-      vec3 q=w+normalize(r)*220.; vec3 c=mix(mix(vec3(.030,.055,.055),vec3(.010,.014,.024),dusk),cityAt(normalize(q-C)),min(f,.85));
+      vec3 q=w+normalize(r)*220.; vec3 c=mix(mix(vec3(.030,.055,.055),vec3(.010,.014,.024)*(1.-.75*dark),dusk),cityAt(normalize(q-C)),min(f,.85));
       c=mix(c,cityAt(normalize(w-C)),smoothstep(120.,215.,-w.z)); gl_FragColor=vec4(c,1.); ${end}}` }));
   river.position.set(0, -6, -21.2 - 98); river.renderOrder = 3; scene.add(river);
 }
 let scopePics = null;
-const scopeLoad = () => scopePics ||= Promise.all(['day', 'dusk'].map(s => picture(`city-${s}-scope.jpg`, { repeat: false }))).then(([a, b]) => { cityUniforms.scopeDay.value = a; cityUniforms.scopeDusk.value = b; cityUniforms.scoped.value = 1; }).catch(() => { scopePics = null; });
+let nightPics = null;   // the night outside comes in once you are inside, so that it doesn't keep you at the door
+const nightLoad = () => nightPics ||= Promise.all([picture('city-night-front.jpg', { repeat: false, shrink: small ? .6 : 1 }), picture('city-night-rest.jpg', { repeat: false, shrink: small ? .5 : 1 })]).then(([a, b]) => { cityUniforms.frontDark.value = a; cityUniforms.restDark.value = b; renderer.initTexture(a); renderer.initTexture(b); return true; }).catch(() => { nightPics = null; return false; });
+const scopeLoad = () => scopePics ||= Promise.all(['day', 'dusk', 'night'].map(s => picture(`city-${s}-scope.jpg`, { repeat: false }))).then(([a, b, c]) => { cityUniforms.scopeDay.value = a; cityUniforms.scopeDusk.value = b; cityUniforms.scopeDark.value = c; cityUniforms.scoped.value = 1; }).catch(() => { scopePics = null; });
 
 // what shiny things reflect: the building itself, captured once per floor and time of day
 const CAPTURE = [[-1.2, -6.2, 1.7], [0, 3.6, 6.4], [-.5, 3.4, 11.0]];
-function capture(state, rounds = 1) {
-  const p = new THREE.PMREMGenerator(renderer), keep = U.dusk.value, tone = renderer.toneMapping, cv = G.CAB.visible; U.dusk.value = state === 'dusk' ? 1 : 0; glowLevel(7); renderer.toneMapping = THREE.NoToneMapping;
-  for (let k = 0; k < rounds; k++) for (let l = 0; l < 3; l++) { showFor(l); scene.environment = envs[state + l]?.texture || null; const t = p.fromScene(scene, 0, .1, 400, { position: v3(...CAPTURE[l]), size: 256 }); envs[state + l]?.dispose(); envs[state + l] = t; }
-  p.dispose(); renderer.toneMapping = tone; U.dusk.value = keep; G.CAB.visible = cv; glowLevel(); surroundings();
+const ROOM = [[-10.2, 8.2, 0, 4.5], [-10.2, 8.2, 4.6, 9.1], [-10.2, 8.2, 9.2, 13.4]];   // half the width and depth, floor and ceiling
+let eyes = null, spare = null, seen = [];   // seen: which floors' reflections still show an older light, with the side of the box that is next
+function mirrorSide(l, side) {   // one side of a floor's reflection box
+  if (!eyes) { eyes = new THREE.CubeCamera(.1, 400, null); eyes.coordinateSystem = renderer.coordinateSystem; eyes.updateCoordinateSystem(); scene.add(eyes); }
+  spare ||= mirrorBox(); eyes.position.copy(v3(...CAPTURE[l])); eyes.updateMatrixWorld(true); const was = { m: me.l, cab: G.CAB.visible, xr: renderer.xr.enabled, t: renderer.getRenderTarget(), ph: photos.map(m => m.visible), hide: [marker, dots, tip, wash].map(o => o.visible), env: LU.env.value };
+  for (const o of [marker, dots, tip, wash]) o.visible = false; showFor(l); room(l); renderer.xr.enabled = false; spare.texture.generateMipmaps = side === 5; renderer.setRenderTarget(spare, side); renderer.render(scene, eyes.children[side]); renderer.setRenderTarget(was.t); renderer.xr.enabled = was.xr;
+  photos.forEach((m, i) => { m.visible = was.ph[i]; }); [marker, dots, tip, wash].forEach((o, i) => { o.visible = was.hide[i]; }); if (side === 5) { const old = envs[l]; envs[l] = spare; spare = old; } LU.env.value = was.env; surroundings();
 }
-let envShown = '';
-function surroundings() { const s = U.dusk.value > .5 ? 'dusk' : 'day', k = s + me.l; if (!envs[k]) return; if (envShown !== k || scene.environment !== envs[k].texture) { envShown = k; scene.environment = envs[k].texture; } showFor(me.l, me.inCab && cab.phase === 'moving'); }
+const mirrorBox = () => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+const mirrors = () => { seen = [me.l, ...[0, 1, 2].filter(l => l !== me.l)].map(l => ({ l, side: 0 })); };   // take them all again, the floor you are on first
+function runMirrors() { if (L.changing || !seen.length) return; const s = seen[0]; mirrorSide(s.l, s.side); if (++s.side > 5) seen.shift(); }
+function room(l) { LU.env.value = envs[l]?.texture || dimBox(); const [w, d, a, b] = ROOM[l]; LU.room.value[0].set(w, a, -d); LU.room.value[1].set(-w, b, d); LU.eyeAt.value.copy(v3(...CAPTURE[l])); }
+let dimmest = null; const dimBox = () => { if (!dimmest) { const c = document.createElement('canvas'); c.width = c.height = 4; const g = c.getContext('2d'); g.fillStyle = '#3a3029'; g.fillRect(0, 0, 4, 4); dimmest = new THREE.CubeTexture(Array(6).fill(c)); dimmest.colorSpace = THREE.SRGBColorSpace; dimmest.needsUpdate = true; } return dimmest; };
+function surroundings() { room(me.l); showFor(me.l, me.inCab && cab.phase === 'moving'); }
 function showFor(l, moving) { for (const m of photos) m.visible = moving ? false : m.userData.floor === l; G.OUT.visible = true; }
-function glowLevel(boost = 1) { const k = (1 + 1.4 * U.dusk.value) * boost; for (const m of glows) m.color.copy(m.userData.base).multiplyScalar(k); for (const m of arts) m.color.setScalar(.62 - .36 * U.dusk.value); }
+const artLevel = n => { for (const m of arts) m.color.setScalar(.62 - .36 * n.dusk - .06 * n.dark); };
 
 // ---------- pictures drawn here: slides, monitors, wall art, switch plates
 const TYPE = '"Zilla Slab", serif', TEXT = '"Public Sans", sans-serif', arts = [];
@@ -235,7 +205,10 @@ function drawMonitors() {
 const plates = {};
 function drawCabPanel() { const t = plates.cab, c = t.image.getContext('2d'); c.fillStyle = '#b98d42'; c.fillRect(0, 0, 256, 676); c.textAlign = 'center'; c.textBaseline = 'middle';
   ['3', '2', '1'].forEach((s, i) => { const l = 2 - i, on = cab.to === l; c.fillStyle = on ? '#fff0cf' : plates.hover === l ? '#4a3a28' : '#2b221a'; c.beginPath(); c.arc(128, 120 + i * 216, 84, 0, 7); c.fill(); c.fillStyle = on ? '#2b221a' : '#fff0cf'; c.font = '600 104px ' + TYPE; c.fillText(s, 128, 128 + i * 216); }); t.needsUpdate = true; }
-function drawSwitch() { const t = plates.dusk, c = t.image.getContext('2d'), d = night; c.fillStyle = '#b98d42'; c.fillRect(0, 0, 300, 460); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = '600 46px ' + TYPE; c.fillStyle = '#2b221a'; c.fillText('Morning', 150, 48); c.fillText('Evening', 150, 412); c.beginPath(); c.roundRect(105, 88, 90, 284, 44); c.fill(); c.fillStyle = d ? '#e0803a' : '#ffe9b8'; c.beginPath(); c.arc(150, d ? 324 : 136, 38, 0, 7); c.fill(); t.needsUpdate = true; }
+function drawSwitch() { const t = plates.dusk, c = t.image.getContext('2d'), n = L.state.sky; c.fillStyle = '#b98d42'; c.fillRect(0, 0, 300, 460); c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = '600 44px ' + TYPE; c.fillStyle = '#2b221a'; SKIES.forEach((s, i) => c.fillText(s, 112, 94 + i * 136)); c.beginPath(); c.roundRect(24, 50, 72, 360, 36); c.fill(); c.fillStyle = ['#ffe9b8', '#e0803a', '#8fa6d8'][n]; c.beginPath(); c.arc(60, 94 + n * 136, 29, 0, 7); c.fill(); t.needsUpdate = true; }
+// the light panel on each floor: how bright it is inside, and what time it is outside
+const lightPanel = panel(900, 620), LIGHTS_AT = [[0, [4.35, .33, 1.52], 0], [1, [3.6, 7.93, 6.1], 0], [2, [3.6, 7.93, 10.98], 0]];
+function drawLights() { const p = lightPanel, q = L.state; p.clear(); p.text('Lights', 40, 84, { size: 54, weight: 900 }); SETTINGS.forEach((s, i) => p.button(s, 40 + i * 278, 116, 264, 140, () => setLights(s), { on: q.setting === s, size: 52 })); p.text('Outside', 40, 370, { size: 54, weight: 900 }); SKIES.forEach((s, i) => p.button(s, 40 + i * 278, 402, 264, 140, () => setSky(i), { on: q.sky === i, size: 48 })); p.done(); }
 function drawDarts() {
   const t = canvasTexture(512, 512), c = t.image.getContext('2d'), P = Math.PI / 10; c.translate(256, 256); const seg = (i, r0, r1, col) => { c.fillStyle = col; c.beginPath(); c.arc(0, 0, r1, (i - .5) * P, (i + .5) * P); c.arc(0, 0, r0, (i + .5) * P, (i - .5) * P, true); c.fill(); };
   for (let i = 0; i < 20; i++) { const k = i % 2; seg(i, 20, 200, k ? '#e6dcc4' : '#1f1c1a'); seg(i, 112, 124, k ? '#1f6a43' : '#a3282a'); seg(i, 188, 200, k ? '#1f6a43' : '#a3282a'); }
@@ -262,7 +235,7 @@ function screens() {
     else { const i = +s.kind.slice(4) % 6; m = crop(quad(s, null, monMat), (i % 3) * 512, (i / 3 | 0) * 288, 512, 288, 1536, 864); }
     m.name = s.kind; g.add(m); if (s.kind === 'conf' || s.kind === 'boss') D3[s.kind] = m;
   }
-  drawCabPanel(); drawSwitch(); wired();
+  drawCabPanel(); drawSwitch(); drawLights(); wired();
 }
 
 // ---------- your own computer and your own music: screens you can press
@@ -271,14 +244,25 @@ function pressable(m, l) { panels.push({ m, l }); return m; }
 function wired() {
   const slides = [['Back', () => board.step(-1)], ['Next slide', () => board.step(1)]], strip = (m, w, h, gap, l) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h)); s.position.copy(m.position); s.rotation.copy(m.rotation); s.translateY(-m.geometry.parameters.height / 2 - gap - h / 2); s.translateZ(.012); m.parent.add(s); return pressable(s, l); };
   mac.screen(D3.conf, strip(D3.conf, 2.6, .17, .05, 1), slides); mac.screen(D3.boss, strip(D3.boss, 2.3, .15, .05, 2), slides);
-  // the left monitor on your desk. Bigger brings it up in front of the two of them
-  const d = D3.desk, home = d.position.clone(), turn = d.rotation.y, bar = strip(d, .62, .05, .012, 2), low = bar.position.clone(); let big = false, scr;
-  const size = on => { big = on; d.scale.setScalar(on ? 1.72 : 1); d.position.copy(on ? v3(6.2, 5.0, LEVEL[2] + 1.33) : home); d.rotation.y = on ? 0 : turn; bar.position.copy(on ? v3(6.2, 4.98, LEVEL[2] + .955) : low); bar.rotation.y = d.rotation.y; bar.scale.setScalar(on ? 1.25 : 1); scr.show(); };
+  // the screen on your desk. Bigger makes it grow where it stands. Under it, too: the window onto your real keyboard
+  const d = D3.desk, home = d.position.clone(), bar = strip(d, 1.04, .056, .014, 2), GROW = 1.4; let big = false, scr;
   const back = new THREE.Mesh(new THREE.BoxGeometry(d.geometry.parameters.width + .02, d.geometry.parameters.height + .02, .012), new THREE.MeshBasicMaterial({ color: '#14110f' })); back.position.z = -.008; back.visible = false; d.add(back);
-  scr = mac.screen(d, bar, [], { on: () => big, press: () => { size(!big); back.visible = big; } }); D3.deskSmall = () => { if (big && mac.status !== 'live') { size(false); back.visible = false; } };
+  const size = on => { big = back.visible = on; d.scale.setScalar(on ? GROW : 1); d.position.copy(home); if (on) { d.position.y += d.geometry.parameters.height * (GROW - 1) / 2; d.position.z += .03; } scr.show(); };
+  scr = mac.screen(d, bar, [], { on: () => big, press: () => size(!big) }, () => !keys_.can ? [] : [[realDesk.open ? 'Hide my keyboard' : 'See my keyboard', seeKeyboard], ...(realDesk.open ? [[realDesk.adjusting ? 'Done' : 'Adjust window', () => { realDesk.adjust(); mac.draw(); }]] : [])]); D3.deskSmall = () => { if (big && mac.status !== 'live') size(false); };
+  realDesk.fit(DESK, [6.2, LEVEL[2] + .812, -4.5, 0]);
+  for (const [l, at, yaw] of LIGHTS_AT) { const w = .52, h = w * 620 / 900, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: lightPanel.map })), b = new THREE.Mesh(new THREE.BoxGeometry(w + .03, h + .03, .024).translate(0, 0, -.0135), surface({ color: '#c79a4b', metal: true, rough: .3 })); m.add(b); m.position.copy(v3(...at)); m.rotation.y = yaw; m.userData = { rows: lightPanel.rows, size: [w, h] }; floorGroup(l).add(m); pressable(m, l); D3['lights' + l] = m; }
   // myStereo: over the juke box, and by the record player
-  const put = (w, at, yaw, g, l) => { const h = w * 1020 / 1500, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ toneMapped: false })), box = (q, c, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w + q, h + q, .022), new THREE.MeshStandardMaterial({ color: c, metalness: c === '#c79a4b' ? 1 : 0, roughness: .3 })); b.position.z = z; m.add(b); }; box(.05, '#c79a4b', -.02); box(.02, '#14110f', -.014); m.position.copy(v3(...at)); m.rotation.y = yaw; g.add(m); stereo.attach(m, [w, h]); return pressable(m, l); };
+  const put = (w, at, yaw, g, l) => { const h = w * 1020 / 1500, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ toneMapped: false })), box = (q, c, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w + q, h + q, .022), surface({ color: c, metal: c === '#c79a4b', rough: .3 })); b.position.z = z; m.add(b); }; box(.05, '#c79a4b', -.02); box(.02, '#14110f', -.014); m.position.copy(v3(...at)); m.rotation.y = yaw; g.add(m); stereo.attach(m, [w, h]); return pressable(m, l); };
   D3.juke = put(1.12, [9.52, 7.1, 2.02], -Math.PI / 2 - .12, G.L1, 0); D3.player = put(1.9, [-9.8, 3.66, LEVEL[2] + 1.86], Math.PI / 2, G.L3, 2); stereo.draw();
+}
+// ---------- your real desk: a window in the one here onto your own keyboard, as in the Runaway Anchor (desk.js)
+const realDesk = makeDesk({ camera, scene: { background: new THREE.Color('#14110f') } }), DESK = { get group() { return G.L3; }, hits: [], glow: () => night ? .45 : 1 }, keys_ = { mixed: false, get can() { return keys_.mixed && renderer.xr.isPresenting; } };   // mixed: this headset can show the real room
+const deskSeat = () => seats.find(s => s.l === 2 && Math.hypot(s.x - 6.2, s.y - 3.92) < .3);
+// A visit can't change its kind, so the first press ends this one and starts the other straight away. The headset only allows that just after a press has been let go, and if it says no there is a button for it on the page.
+function seeKeyboard() {
+  if (realDesk.on) { if (realDesk.open) realDesk.shut(); else { if (me.seat !== deskSeat()) { placeSeat(deskSeat()); } realDesk.reveal(); } mac.draw(); return; }
+  const s = renderer.xr.getSession(); if (!s) return;
+  s.addEventListener('select', async () => { $('atdesk').hidden = false; const over = new Promise(ok => { s.addEventListener('end', ok, { once: true }); }); await s.end(); await over; enter(true); }, { once: true });
 }
 const PR = new THREE.Raycaster(), wash = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: .28, depthWrite: false, toneMapped: false })); wash.visible = false; wash.renderOrder = 8;
 function panelAt(o, d, reach = 10) {   // the button you point at on one of those screens, or the screen itself
@@ -299,7 +283,7 @@ const bell = (f, vol, len) => { const t = AC.currentTime; for (const [k, v, d] o
 // ---------- the elevator
 const cab = { y: 0, l: 0, to: 0, phase: 'open', t: 1, from: 0, doors: 1 }, leaves = [];
 function elevatorDoors() {
-  const metal = new THREE.MeshStandardMaterial({ color: '#c79a4b', metalness: 1, roughness: .25 });
+  const metal = surface({ color: '#c79a4b', metal: true, rough: .25 });
   const make = (r, h, side, parent, y) => [-1, 1].map(s => {   // a curved sheet of glass that slides round the shaft
     const g = new THREE.Group(), th = .69, mid = side === 1 ? Math.PI : 0;   // three measures a cylinder from +z, which is -y here
     const a = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 12, 1, true, s > 0 ? 0 : -th, th), glassMat()); a.position.y = h / 2; a.renderOrder = 6; g.add(a);
@@ -324,7 +308,7 @@ function runCab(dt) {
 }
 
 // ---------- the bells and whistles
-const book = { open: false, a: 0 }, fire = { on: true, k: 1 }, record = { a: 0 }, tap = { t: -1 }, tap1 = { t: -1 }, cup = { t: -1 }, puffs = []; let night = false, dim = 0, lift = 0, scope = false, fade = null;
+const book = { open: false, a: 0 }, fire = { on: true, k: 1 }, tap = { t: -1 }, tap1 = { t: -1 }, cup = { t: -1 }, puffs = []; let night = false, dim = 0, lift = 0, scope = false;
 const D3 = {};
 function sign(lines, w, h, at, yaw, g = G.L1) {   // painted letters: lines of text, size in metres, where the middle is
   const k = 512 / Math.max(w, h) * 2, t = canvasTexture(Math.round(w * k), Math.round(h * k)), c = t.image.getContext('2d'), W = t.image.width, H = t.image.height, row = H / lines.length;
@@ -338,9 +322,9 @@ function extras() {
     fragmentShader: `varying vec2 u; varying float s; uniform float t,k; float h(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);} float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
       void main(){ vec2 p=vec2(u.x*5.+floor(s),u.y*2.6-t*1.9); float q=n(p)*.6+n(p*2.1+3.)*.3+n(p*4.3)*.15; float e=(1.-pow(abs(u.x*2.-1.),2.))*1.15-u.y*1.25+q*.75-.42; float a=smoothstep(.0,.55,e)*k; gl_FragColor=vec4(mix(vec3(1.,.22,.03),vec3(1.,.78,.35),smoothstep(.15,.8,e))*a*.85,1.); #include <tonemapping_fragment>\n #include <colorspace_fragment>\n }`.replace('#include <tone', '\n#include <tone') });
   D3.flames = new THREE.Group(); for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1 - i * .12, .74 - i * .08).translate(0, .37, (i - 1) * .11), flame); D3.flames.add(m); } D3.flames.position.copy(v3(...H.fire)); D3.flames.position.y += .08; D3.flames.rotation.y = -Math.PI / 2; D3.flames.children.forEach(m => { m.renderOrder = 5; }); G.L3.add(D3.flames); D3.flame = flame;
-  const disc = canvasTexture(256, 256), c = disc.image.getContext('2d'); c.fillStyle = '#0d0c0c'; c.fillRect(0, 0, 256, 256); for (let r = 50; r < 124; r += 3) { c.strokeStyle = r % 2 ? '#1d1b1b' : '#090808'; c.beginPath(); c.arc(128, 128, r, 0, 7); c.stroke(); } c.fillStyle = '#c23b2a'; c.beginPath(); c.arc(128, 128, 42, 0, 7); c.fill(); c.fillStyle = '#f2e2c4'; c.fillRect(98, 108, 60, 6); c.fillRect(106, 142, 44, 4); disc.needsUpdate = true;
-  D3.disc = new THREE.Mesh(new THREE.CircleGeometry(.15, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: disc })); D3.disc.position.copy(v3(-9.5, 4.12, 9.2 + .8)); arts.push(D3.disc.material); G.L3.add(D3.disc);
-  const lit = (o) => new THREE.MeshStandardMaterial(o); const bellPts = [[.0, 0], [.03, 0], [.05, -.03], [.075, -.1], [.09, -.2], [.12, -.28], [.16, -.31], [.15, -.315]].map(p => new THREE.Vector2(...p));
+  D3.vinyl = vinyl({ parent: G.L3, bin: H.bin, music: stereo, press: m => pressable(m, 2), v3, still, click: () => { if (audio()) hiss(AC.currentTime, .16, .10, 1800, .8, 'bandpass', out, .01); } });
+  const lit = o => surface({ color: o.color, metal: !!o.metalness, rough: o.roughness, glow: o.emissive, glowK: o.emissiveIntensity, two: !!o.side });   // a small thing, lit by the room round it
+  const bellPts = [[.0, 0], [.03, 0], [.05, -.03], [.075, -.1], [.09, -.2], [.12, -.28], [.16, -.31], [.15, -.315]].map(p => new THREE.Vector2(...p));
   D3.bell = new THREE.Group(); const bm = new THREE.Mesh(new THREE.LatheGeometry(bellPts, 32), lit({ color: '#d0a04c', metalness: 1, roughness: .2, side: THREE.DoubleSide })), cl = new THREE.Mesh(new THREE.SphereGeometry(.03, 14, 10), lit({ color: '#333', roughness: .5 })), rope = new THREE.Mesh(new THREE.CylinderGeometry(.006, .006, .3), lit({ color: '#c9b48c' })); cl.position.y = -.31; rope.position.y = -.46; D3.bell.add(bm, cl, rope); D3.bell.position.copy(v3(...H.bell)); G.L3.add(D3.bell); D3.ring = 0;
   const glass = glassMat(), pint = new THREE.Mesh(new THREE.CylinderGeometry(.043, .034, .15, 24, 1, true), glass), beer = new THREE.Mesh(new THREE.CylinderGeometry(.041, .033, .138, 24).translate(0, .069, 0), lit({ color: '#d98a1e', roughness: .15, emissive: '#7a3d05', emissiveIntensity: .35 })), foam = new THREE.Mesh(new THREE.CylinderGeometry(.0415, .0415, .018, 24), lit({ color: '#fff4dc', roughness: .9, emissive: '#6b5a40', emissiveIntensity: .5 })), stream = new THREE.Mesh(new THREE.CylinderGeometry(.005, .004, .21), beer.material);
   pint.position.y = .076; pint.renderOrder = 7; D3.tap = new THREE.Group(); D3.tap.add(pint, beer, foam, stream); D3.tap.position.copy(v3(...H.tap)); beer.scale.y = .001; foam.visible = stream.visible = false; stream.position.y = .13; tap.g = D3.tap; G.L3.add(D3.tap); tap1.g = D3.tap.clone(); tap1.g.position.copy(v3(...H.tap2)); tap1.g.children.forEach(m => { m.renderOrder = m.renderOrder; }); G.L1.add(tap1.g);
@@ -348,31 +332,34 @@ function extras() {
   const st = canvasTexture(64, 64), q = st.image.getContext('2d'), gr = q.createRadialGradient(32, 32, 2, 32, 32, 31); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); q.fillStyle = gr; q.fillRect(0, 0, 64, 64); st.needsUpdate = true; D3.steam = st;
 }
 function puff(pos, dir, size, life) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: D3.steam, transparent: true, depthWrite: false, opacity: .6 })); s.position.copy(pos); s.renderOrder = 8; scene.add(s); puffs.push({ s, v: dir, size, life, t: 0 }); }
-function setNight(on) { if (night === on || fade) return; night = on; drawSwitch(); ui(); if (still) { U.dusk.value = +on; glowLevel(); surroundings(); renderer.toneMappingExposure = on ? EXPOSURE.dusk : EXPOSURE.day; return; } fade = { from: U.dusk.value, to: +on, t: 0 }; }
+async function setSky(n) { if (L.state.sky === n && !L.skyNext) return; L.skyNext = n; if (n === 2 && !cityUniforms.frontDark.value && !await nightLoad()) n = 1; if (L.skyNext === null || L.skyNext < n) return; L.skyNext = null; night = n > 0; L.set({ sky: n }, still); drawSwitch(); drawLights(); ui(); mirrors(); }   // 0 morning, 1 evening, 2 night
+function setLights(name) { L.set({ setting: name }, still); L.allOn(); drawLights(); ui(); mirrors(); }
+const setNight = on => setSky(+on);
 function toggleBook() { book.open = !book.open; const t = audio() && AC.currentTime; if (AC) { hiss(t, 1.7, .12, 260, 1.2, 'bandpass', out, .2); tone(92, t, .25, .12, 'square'); tone(60, t + 1.65, .3, .2, 'triangle'); } if (!book.open && me.l === 2 && me.x < -5 && me.y < -3.2) { me.path = null; } }
 const pour = p => { if (p.t >= 0 && p.t < 4) return; p.t = 0; if (audio()) hiss(AC.currentTime, 3.2, .06, 1500, .8, 'bandpass', out, .1); };
 const ACT = {
-  call1: () => sendCab(0), call2: () => sendCab(1), call3: () => sendCab(2), conf: () => { board.step(1); }, boss: () => { board.step(1); }, dusk: () => { if (audio()) tone(180, AC.currentTime, .09, .25, 'square'); setNight(!night); }, scope: () => lookThrough(true),
+  call1: () => sendCab(0), call2: () => sendCab(1), call3: () => sendCab(2), conf: () => { board.step(1); }, boss: () => { board.step(1); }, dusk: () => { if (audio()) tone(180, AC.currentTime, .09, .25, 'square'); setSky((L.state.sky + 1) % 3); }, scope: () => lookThrough(true),
   coffee: () => { if (cup.t >= 0 && cup.t < 4) return; cup.t = 0; D3.cup.visible = true; if (audio()) { const t = AC.currentTime; hiss(t, .5, .12, 900, 1, 'bandpass'); hiss(t + .4, 3, .06, 420, 1.2); tone(98, t + .4, 3, .06, 'sawtooth', out, .3); } },
   deskbell: () => { if (audio()) bell(2093, .14, 1.8); }, record: () => stereo.playAt('office'),
   fire: () => { fire.on = !fire.on; if (audio()) hiss(AC.currentTime, .6, .12, fire.on ? 700 : 2400, .6); }, book: toggleBook,
   whistle: () => { if (audio()) { const t = AC.currentTime; hiss(t, 2.4, .16, 2400, .5, 'highpass', out, .08); for (const f of [392, 494, 587, 784]) { const o = tone(f, t, 2.6, .1, 'triangle', out, .15); o.frequency.setValueAtTime(f * .9, t); o.frequency.linearRampToValueAtTime(f, t + .25); o.frequency.setValueAtTime(f, t + 2); o.frequency.linearRampToValueAtTime(f * .82, t + 2.5); } } for (let i = 0; i < 16; i++) setTimeout(() => puff(v3(-6.5, -2.95, 9.2 + 2.2), new THREE.Vector3((Math.random() - .5) * .5, .9 + Math.random() * .5, .25 + (Math.random() - .5) * .4), .3, 1.8), i * 130); },
   bell: () => { D3.ring = 1; if (audio()) bell(523, .2, 4.5); }, tap: () => pour(tap), tap1: () => pour(tap1), juke: () => stereo.playAt('tap'),
 };
-const LABEL = { record: () => stereo.playing ? 'Stop the music' : 'Play music', fire: () => fire.on ? 'Put the fire out' : 'Light the fire', dusk: () => night ? 'Back to morning' : 'Turn it to evening', book: () => book.open ? 'Close the bookcase' : 'Pull the green book', tap: () => tap.t >= 4 ? 'Pour another' : 'Pour a beer', tap1: () => tap1.t >= 4 ? 'Pour another' : 'Pour a beer', juke: () => stereo.playing ? 'Stop the music' : 'Play music' };
+const LABEL = { record: () => stereo.playing ? 'Stop the music' : 'Play music', fire: () => fire.on ? 'Put the fire out' : 'Light the fire', dusk: () => ['Turn it to evening', 'Turn it to night', 'Back to morning'][L.state.sky], book: () => book.open ? 'Close the bookcase' : 'Pull the green book', tap: () => tap.t >= 4 ? 'Pour another' : 'Pour a beer', tap1: () => tap1.t >= 4 ? 'Pour another' : 'Pour a beer', juke: () => stereo.playing ? 'Stop the music' : 'Play music' };
+const act = h => { if (!h.lamp) { ACT[h.id](); return; } if (audio()) tone(1400, AC.currentTime, .03, .12, 'square'); L.pressLamp(h.lamp); mirrors(); };
 let before = null;
 function lookThrough(on) {   // the telescope: a long lens on the tallest towers
-  if (on === scope || renderer.xr.isPresenting && on) return; scope = on; document.body.classList.toggle('scope', on); camera.near = on ? .5 : .05;
+  if (on === scope || renderer.xr.isPresenting && on) return; scope = on; document.body.classList.toggle('scope', on); camera.near = on ? .5 : .08;
   if (on) { scopeLoad(); before = { ...me }; me.path = null; me.seat = null; me.x = 1.5; me.y = 12.4; me.yaw = .1; me.pitch = .075; height = LEVEL[2] + 1.5; } else if (before) { Object.assign(me, { x: before.x, y: before.y, yaw: 0, pitch: 0 }); const p = nearestFloor(me.x, me.y, 3); if (p) [me.x, me.y] = p; before = null; } shown = ''; ui();
 }
 function runExtras(dt, now) {
-  if (fade) { fade.t += dt / 3.2; const k = ease(Math.min(1, fade.t)); U.dusk.value = fade.from + (fade.to - fade.from) * k; glowLevel(); surroundings(); if (fade.t >= 1) { fade = null; } }
+  L.tick(dt, me.l); runMirrors();
   dim += ((me.l === 2 && me.x < -5 && me.y < -3.7 ? 1 : 0) - dim) * Math.min(1, dt * 3);   // eyes get used to the hidden room
   lift += (+(meeting() || inTap()) - lift) * Math.min(1, dt * 3);   // and to the corner rooms, which are dim in the morning
-  renderer.toneMappingExposure = (EXPOSURE.day + (EXPOSURE.dusk - EXPOSURE.day) * U.dusk.value) * (1 - dim * (.5 - .25 * U.dusk.value)) * (1 + .35 * lift * (1 - U.dusk.value));
+  renderer.toneMappingExposure = L.now.exposure * (1 - dim * (.5 - .25 * U.dusk.value)) * (1 + .35 * lift * (1 - U.dusk.value));
   const w = book.open ? 1 : 0; if (book.a !== w) { book.a = still ? w : clamp(book.a + Math.sign(w - book.a) * dt / 1.6, 0, 1); G.BOOK.rotation.y = 1.75 * ease(book.a); }
-  fire.k += ((fire.on ? 1 : 0) - fire.k) * Math.min(1, dt * 3); D3.flame.uniforms.k.value = fire.k; D3.flames.visible = fire.k > .02 && me.l === 2;
-  if (stereo.playing && stereo.home === 'office') { record.a += dt * 3.49; D3.disc.rotation.y = -record.a; }
+  fire.k += ((fire.on ? 1 : 0) - fire.k) * Math.min(1, dt * 3); if (Math.abs(+fire.on - fire.k) < .004) fire.k = +fire.on; L.fire(fire.k); D3.flame.uniforms.k.value = fire.k; D3.flames.visible = fire.k > .02 && me.l === 2;
+  D3.vinyl.tick(dt);
   stereo.hear({ tap: me.l === 0 ? 1 / (1 + .1 * Math.hypot(me.x - 9.5, me.y - 7.3)) : me.l === 1 ? .09 : .03, office: me.l === 2 ? 1 / (1 + .1 * Math.hypot(me.x + 9.5, me.y - 4.2)) : me.l === 1 ? .09 : .03 });
   D3.deskSmall?.(); stereo.move(me.l === 0 && Math.hypot(me.x - 9.52, me.y - 7.1) < 10.3 ? 'tap' : me.l === 2 && Math.hypot(me.x + 9.8, me.y - 3.66) < 10.3 ? 'office' : '');   // as far as its buttons can be pressed from
   mac.near(nearScreen() || me.l === 2 && me.x > 2.5);
@@ -441,7 +428,7 @@ function trace(o, d, arc, trail) {
 const marker = new THREE.Mesh(new THREE.RingGeometry(.2, .26, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#f0a94a', transparent: true, opacity: .95, depthTest: false, toneMapped: false })); marker.visible = false; marker.renderOrder = 9; scene.add(marker);
 function mark(on) { marker.visible = on; if (on) marker.position.set(hit.x, hit.h + .03, -hit.y); }
 const tip = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTexture(640, 96), depthTest: false, transparent: true, toneMapped: false })); tip.visible = false; tip.renderOrder = 10; scene.add(tip); let tipText = '';
-function showTip(h, dist = 2) { if (!h) { tip.visible = false; return; } const s = (LABEL[h.id]?.() || h.label); if (s !== tipText) { tipText = s; const c = tip.material.map.image.getContext('2d'); c.clearRect(0, 0, 640, 96); c.font = '600 44px ' + TEXT; const w = c.measureText(s).width + 56; c.fillStyle = '#231a14ee'; c.beginPath(); c.roundRect(320 - w / 2, 8, w, 80, 16); c.fill(); c.fillStyle = '#f4e9d8'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(s, 320, 50); tip.material.map.needsUpdate = true; } h.box.getCenter(tip.position); tip.position.y = Math.min(h.box.max.y + .12, base() + 2.4); camera.getWorldPosition(tmp); const k = Math.max(.6, tmp.distanceTo(tip.position)) * .3; tip.scale.set(k, k * .15, 1); tip.visible = true; }
+function showTip(h, dist = 2) { if (!h) { tip.visible = false; return; } const s = h.lamp ? `Turn the lamp ${L.lampOn(h.lamp) ? 'off' : 'on'}` : (LABEL[h.id]?.() || h.label); if (s !== tipText) { tipText = s; const c = tip.material.map.image.getContext('2d'); c.clearRect(0, 0, 640, 96); c.font = '600 44px ' + TEXT; const w = c.measureText(s).width + 56; c.fillStyle = '#231a14ee'; c.beginPath(); c.roundRect(320 - w / 2, 8, w, 80, 16); c.fill(); c.fillStyle = '#f4e9d8'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(s, 320, 50); tip.material.map.needsUpdate = true; } h.box.getCenter(tip.position); tip.position.y = Math.min(h.box.max.y + .12, base() + 2.4); camera.getWorldPosition(tmp); const k = Math.max(.6, tmp.distanceTo(tip.position)) * .3; tip.scale.set(k, k * .15, 1); tip.visible = true; }
 
 // ---------- mouse, touch and keys
 const keys = new Set(), ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let drag = null;
@@ -453,7 +440,7 @@ canvas.addEventListener('pointermove', e => {
   if (e.pointerId !== drag.id) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.hypot(dx, dy);
   if (drag.far > 6) { me.turn = undefined; const k = (scope ? .16 : 1.9) / canvas.clientHeight; me.yaw += dx * k; me.pitch = clamp(me.pitch + dy * k, -1.3, 1.3); if (scope) { me.yaw = clamp(me.yaw, -.1, .26); me.pitch = clamp(me.pitch, -.01, .13); } mark(false); showTip(null); }
 });
-function press(h) { if (h.panel) { h.panel.row?.go(); washOver(null); return true; } stereo.deaf(); if (h.cab !== null) { sendCab(h.cab); return true; } if (h.hot) { showTip(null); ACT[h.hot.id](); return true; } return false; }
+function press(h) { if (h.panel) { h.panel.row?.go(); washOver(null); return true; } stereo.deaf(); if (h.cab !== null) { sendCab(h.cab); return true; } if (h.hot) { showTip(null); act(h.hot); return true; } return false; }
 function drop(e) { if (!drag || e.pointerId !== drag.id) return; const tap_ = e.type === 'pointerup' && drag.far <= 6; drag = null; if (!tap_ || !grid || scope) return; audio(); const h = aim(e); if (press(h) || !h.ok) return; me.trip++; if (h.seat) { const s = h.seat; walkTo(s.x, s.y, () => sit(s)); } else walkTo(h.x, h.y); }
 canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop); canvas.addEventListener('pointerleave', () => { mark(false); showTip(null); washOver(null); });
 const MOVES = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr', ShiftLeft: 'run', ShiftRight: 'run' };
@@ -463,18 +450,18 @@ addEventListener('keyup', e => keys.delete(MOVES[e.code])); addEventListener('bl
 // ---------- buttons under the view
 const meeting = () => me.l === 1 && me.x > 5 && me.y > 2.5, inTap = () => me.l === 0 && me.x > 3.6 && me.y > .5, nearScreen = () => meeting() || me.l === 2 && me.x > 2.5 && me.y < -3;
 function ui() {
-  for (const el of document.querySelectorAll('[data-floor]')) el.setAttribute('aria-current', +el.dataset.floor === me.l && !meeting() && !inTap()); $('meet').setAttribute('aria-current', meeting()); $('taps').setAttribute('aria-current', inTap()); $('light').textContent = night ? 'Morning' : 'Evening';
+  for (const el of document.querySelectorAll('[data-floor]')) el.setAttribute('aria-current', +el.dataset.floor === me.l && !meeting() && !inTap()); $('meet').setAttribute('aria-current', meeting()); $('taps').setAttribute('aria-current', inTap()); $('light').textContent = 'Outside: ' + SKIES[L.state.sky].toLowerCase(); $('lamps').textContent = 'Lights: ' + L.state.setting.toLowerCase();
   const sl = nearScreen(); $('stand').hidden = !me.seat; $('unscope').hidden = !scope; $('slides').hidden = !sl; $('tools').hidden = !me.seat && !sl && !scope;
 }
 for (const el of document.querySelectorAll('[data-floor]')) el.onclick = () => { visit(+el.dataset.floor); canvas.focus(); };
 $('meet').onclick = () => { visit(1, MEETING); canvas.focus(); };
 $('taps').onclick = () => { visit(0, TAPROOM); canvas.focus(); };
-$('light').onclick = () => { setNight(!night); canvas.focus(); }; $('stand').onclick = $('unscope').onclick = () => { stand(); canvas.focus(); };
+$('light').onclick = () => { setSky((L.state.sky + 1) % 3); canvas.focus(); }; $('lamps').onclick = () => { setLights(SETTINGS[(SETTINGS.indexOf(L.state.setting) + 1) % 3]); canvas.focus(); }; $('stand').onclick = $('unscope').onclick = () => { stand(); canvas.focus(); };
 $('next').onclick = () => board.step(1); $('prev').onclick = () => board.step(-1); $('load').onclick = () => $('file').click();
 $('file').onchange = async e => { const pics = []; for (const f of [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) try { pics.push(await createImageBitmap(f)); } catch {} e.target.value = ''; if (!pics.length) { $('load').textContent = 'Those files are not pictures'; setTimeout(() => { $('load').textContent = 'Use my pictures'; }, 3000); return; } board.slides = pics.map(shownPic); board.i = 0; board.draw(); };
 $('hide').onclick = () => { $('help').hidden = true; $('show').hidden = false; canvas.focus(); }; $('show').onclick = () => { $('help').hidden = false; $('show').hidden = true; };
 $('how').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap the floor to walk there, tap a chair to sit. Drag to look around. Tap things to use them.' : 'Click the floor to walk there, or use W A S D. Click a chair to sit. Drag to look around. Many things work when you click them.';
-$('go').onclick = () => { audio(); $('start').style.opacity = 0; setTimeout(() => { $('start').hidden = true; }, still ? 0 : 500); $('rooms').hidden = $('help').hidden = false; ui(); canvas.focus(); };
+$('go').onclick = () => { audio(); $('start').style.opacity = 0; setTimeout(() => { $('start').hidden = true; }, still ? 0 : 500); $('rooms').hidden = $('help').hidden = false; ui(); canvas.focus(); setTimeout(nightLoad, 1500); };
 
 // ---------- headset
 const hands = []; let arrive = null;
@@ -488,19 +475,26 @@ const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(.0085, 8, 6), new 
 function setupHands() {
   for (let i = 0; i < 2; i++) {
     const c = renderer.xr.getController(i), gold = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: .7, toneMapped: false }), line = new THREE.Mesh(new THREE.CylinderGeometry(.0016, .0016, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -.5), gold), dot = new THREE.Mesh(new THREE.SphereGeometry(.009, 12, 8), new THREE.MeshBasicMaterial({ color: GOLD, toneMapped: false })); line.visible = dot.visible = false; line.renderOrder = dot.renderOrder = 9;
-    c.add(new THREE.Mesh(new THREE.CapsuleGeometry(.018, .09, 4, 10).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#efe4cf' })), line); scene.add(dot); rig.add(c); const h = { c, line, dot, src: null, arc: null, turned: false, found: null }; hands.push(h);
+    c.add(new THREE.Mesh(new THREE.CapsuleGeometry(.018, .09, 4, 10).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#efe4cf' })), line); scene.add(dot); rig.add(c); const h = { c, line, dot, src: null, arc: null, turned: false, found: null, body: c.children[0], typing: false, still: 0, was: new THREE.Vector3(), aim: new THREE.Quaternion() }; hands.push(h);
     c.addEventListener('connected', e => { h.src = e.data; }); c.addEventListener('disconnected', () => { h.src = null; h.arc = null; h.found = null; line.visible = dot.visible = false; });
-    c.addEventListener('selectstart', () => { audio(); if (h.arc) return; const f = find(h); if (!f) return; if (f.panel) { h.src?.gamepad?.hapticActuators?.[0]?.pulse?.(.2, 15); f.panel.row?.go(); return; } stereo.deaf(); if (f.cab !== undefined) sendCab(f.cab); else if (f.hot) ACT[f.hot.id](); else if (f.to) jump(f.to); });
+    c.addEventListener('selectend', () => { realDesk.drop(c); });
+    c.addEventListener('selectstart', () => { audio(); if (h.arc) return; if (h.typing) return; const f = find(h); if (!f) return; if (f.tray) { realDesk.take(c, f.tray); return; } if (f.panel) { h.src?.gamepad?.hapticActuators?.[0]?.pulse?.(.2, 15); f.panel.row?.go(); return; } stereo.deaf(); if (f.cab !== undefined) sendCab(f.cab); else if (f.hot) act(f.hot); else if (f.to) jump(f.to); });
   }
 }
 function find(h) {   // what this hand points at, along a straight line
-  point(h); const b = cabButton(O, D); if (b !== null) return { cab: b, far: .6 }; const p = panelAt(O, D); if (p) return { panel: p, far: p.far, at: p.at }; const q = hotAt(O, D, 4); if (q) return { hot: q, far: O.distanceTo(q.box.clampPoint(O, new THREE.Vector3())) };
+  point(h); if (realDesk.open) { PR.set(O, D); PR.far = 6; const q = PR.intersectObjects(DESK.hits.filter(m => m.visible), false)[0], p = q && panelAt(O, D); if (q && !(p && p.far < q.distance)) return q.object.userData.kind === 'pane' ? null : { tray: q, far: q.distance, at: q.point }; }
+  const b = cabButton(O, D); if (b !== null) return { cab: b, far: .6 }; const p = panelAt(O, D); if (p) return { panel: p, far: p.far, at: p.at }; const q = hotAt(O, D, 4); if (q) return { hot: q, far: O.distanceTo(q.box.clampPoint(O, new THREE.Vector3())) };
   trace(O, D, false); if (!hit.ok) return null; const at = v3(hit.x, hit.y, hit.h + .03); return { to: { x: hit.x, y: hit.y, h: hit.h, seat: hit.seat }, at, far: O.distanceTo(at) };
 }
-const jump = to => { if (to.seat) placeSeat(to.seat); else place(to.x, to.y); ui(); };
+const jump = to => { if (to.seat) placeSeat(to.seat); else place(to.x, to.y); if (realDesk.open && me.seat !== deskSeat()) { realDesk.shut(); mac.draw(); } ui(); };
 function turnBy(a) { camera.getWorldPosition(O); rig.rotation.y += a; const c = camera.position.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, rig.rotation.y); rig.position.x = O.x - c.x; rig.position.z = O.z - c.z; rig.updateMatrixWorld(true); }
 function throwArc(h) {   // the way a ball would go if you tossed it from your hand
   point(h); const path = []; trace(O, D, true, path); return { path, to: hit.ok ? { x: hit.x, y: hit.y, h: hit.h, seat: hit.seat } : null };
+}
+// While the window is open: a hand over it is typing, not pointing, and a controller you have put down stops pointing after four seconds, until you pick it up or touch a button on it.
+function rests(h) {
+  h.c.getWorldPosition(O); const now = performance.now(); h.c.getWorldQuaternion(Q); if (O.distanceTo(h.was) > .02 || Q.angleTo(h.aim) > .06 || h.src?.gamepad?.buttons.some(b => b.touched || b.pressed)) { h.was.copy(O); h.aim.copy(Q); h.still = now; }
+  const low = !!h.src?.hand && camera.getWorldPosition(D).y - O.y > .38; h.typing = realDesk.open && realDesk.pulling !== h.c && (realDesk.over(O) || low || now - h.still > 4000); h.body.visible = !h.typing;
 }
 function headset(dt) {
   camera.getWorldPosition(O); if (!me.seat) { me.x = O.x; me.y = -O.z; const r = inShaft(me.x, me.y); me.inCab = r < 1.0 && (cab.phase !== 'open' ? me.inCab : cab.l === me.l); }
@@ -511,32 +505,41 @@ function headset(dt) {
   }
   const arc = hands.find(h => h.arc)?.arc; dots.visible = !!arc; if (arc) { arc.path.slice(0, 40).forEach((p, i) => dots.setMatrixAt(i, STEP.makeTranslation(p.x, p.y, p.z))); dots.count = Math.min(40, arc.path.length); dots.instanceMatrix.needsUpdate = true; dots.material.color.copy(arc.to ? GOLD : NO); }
   let near = null, cb = null, over = null, to = arc?.to; for (const h of hands) {
-    const f = h.found = h.src && !h.arc ? find(h) : null; h.line.visible = !!f; h.dot.visible = !!f?.at; if (!f) continue; h.line.scale.z = Math.min(f.far, 8); if (f.at) { h.dot.position.copy(f.at); h.dot.scale.setScalar(f.panel ? 1.7 : 1); } if (f.cab !== undefined) cb = f.cab; near ||= f.hot; if (f.panel?.row) over ||= f.panel; if (!arc) to ||= f.to;
+    rests(h); const pulling = realDesk.pulling === h.c; if (pulling) { point(h); PR.set(O, D); realDesk.slide(PR); }
+    const f = h.found = h.src && !h.arc && !h.typing ? find(h) : null; h.line.visible = !!f; h.dot.visible = !!f?.at; if (!f) continue; h.line.scale.z = Math.min(f.far, 8); if (f.at) { h.dot.position.copy(f.at); h.dot.scale.setScalar(f.panel ? 1.7 : 1); } if (f.cab !== undefined) cb = f.cab; near ||= f.hot; if (f.panel?.row) over ||= f.panel; if (!arc) to ||= f.to;
   }
   if (plates.hover !== cb) { plates.hover = cb; drawCabPanel(); } showTip(near); washOver(over); marker.visible = !!to; if (to) marker.position.copy(v3(to.x, to.y, to.h + .03));
   if (!me.seat) { me.h = floorAt(me.x, me.y) ?? me.h; const y = base() + me.h; rig.position.y = me.inCab ? y : rig.position.y + (y - rig.position.y) * Math.min(1, dt * 12); }
 }
 
-// How sharp the picture is in the headset. It starts sharper than the headset asks for, and gives some back if the headset can't keep up.
-const memo = { get: () => { try { return +localStorage.getItem('brew-house-sharp') || 1.35; } catch { return 1.35; } }, set: v => { try { localStorage.setItem('brew-house-sharp', v); } catch { /* only for this visit */ } } };
-const sharp = { made: 1.35, now: 1, top: 1, fov: .3, sum: 0, n: 0, good: 0, bad: 0, fps: 0 };
+// How sharp the picture is in the headset: a little sharper than it asks for. If it can't keep up, the far corners of your eye give way first, and the middle only ever a little.
+const sharp = { made: 1.15, now: 1, fov: .3, sum: 0, n: 0, good: 0, fps: 0 };
 function keepUp(dt) {
   const s = renderer.xr.getSession(), pose = renderer.xr.getFrame()?.getViewerPose?.(renderer.xr.getReferenceSpace()); if (sharp.now < 1 && pose) for (const v of pose.views) v.requestViewportScale?.(sharp.now);
   if (dt > .09 || s.visibilityState !== 'visible') return; sharp.sum += dt; if (++sharp.n < 120) return; const want = s.frameRate || 72; sharp.fps = sharp.n / sharp.sum; sharp.sum = sharp.n = 0;
-  if (sharp.fps < want * .9) { sharp.good = 0; if (sharp.fov < .7) sharp.fov = Math.min(1, sharp.fov + .35); else { sharp.top = sharp.now; sharp.now = Math.max(.62, sharp.now - .1); if (++sharp.bad > 2) memo.set(Math.max(.9, sharp.made * sharp.now).toFixed(2)); } renderer.xr.setFoveation(sharp.fov); }
-  else if (++sharp.good > 8 && sharp.now + .05 < sharp.top) { sharp.now += .05; sharp.good = 0; }
+  if (sharp.fps < want * .9) { sharp.good = 0; if (sharp.fov < .7) { sharp.fov = Math.min(.75, sharp.fov + .2); renderer.xr.setFoveation(sharp.fov); } else sharp.now = Math.max(.87, sharp.now - .05); }
+  else if (++sharp.good > 10 && sharp.now < 1) { sharp.now = Math.min(1, sharp.now + .03); sharp.good = 0; }
 }
 async function headsetButton() {
-  let ok = false; try { ok = await navigator.xr?.isSessionSupported('immersive-vr'); } catch {} if (!ok) return; $('vr').hidden = false; $('how').textContent += ' In a headset, push either thumbstick forward to aim and let go to jump there, or push it sideways to turn. Or point and pull the trigger to go, sit or press.';
-  $('vr').onclick = async () => { try { const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] }); if (scope) lookThrough(false); audio(); const spot = { ...me }; me.path = null; me.seat = null; sharp.made = memo.get(); Object.assign(sharp, { now: 1, top: 1, fov: .3, sum: 0, n: 0, good: 0, bad: 0 }); renderer.xr.setFramebufferScaleFactor(sharp.made); await renderer.xr.setSession(s); renderer.xr.setFoveation(sharp.fov); let n = 0; arrive = () => { if (++n > 3) { arrive = null; place(spot.x, spot.y, spot.yaw); } };
-    s.addEventListener('end', () => { arrive = null; for (const h of hands) { h.arc = h.found = null; h.line.visible = h.dot.visible = false; } dots.visible = false; mark(false); showTip(null); washOver(null); rig.rotation.set(0, 0, 0); const p = nearestFloor(me.x, me.y, 3) || ARRIVE[me.l].at; [me.x, me.y] = p; me.seat = null; me.pitch = 0; setH(); ui(); }); } catch (e) { $('vr').textContent = 'VR is blocked on this page'; $('vr').disabled = true; console.warn(e); } };
+  const can = async k => { try { return !!await navigator.xr?.isSessionSupported(k); } catch { return false; } };
+  if (!await can('immersive-vr')) return; keys_.mixed = await can('immersive-ar'); $('vr').hidden = false; $('how').textContent += ' In a headset, push either thumbstick forward to aim and let go to jump there, or push it sideways to turn. Or point and pull the trigger to go, sit or press.';
+  $('vr').onclick = () => enter(false); $('atdesk').onclick = () => enter(true);
+}
+async function enter(atDesk) {   // atDesk: a mixed reality visit in your chair, with the window in the desk onto your real one
+  try {
+    const s = await navigator.xr.requestSession(atDesk ? 'immersive-ar' : 'immersive-vr', { optionalFeatures: atDesk ? ['local-floor', 'hand-tracking'] : ['local-floor', 'bounded-floor', 'hand-tracking'] }); if (scope) lookThrough(false); audio(); $('start').hidden = true;
+    const spot = { ...me }; me.path = null; me.seat = null; Object.assign(sharp, { now: 1, fov: .3, sum: 0, n: 0, good: 0 }); renderer.xr.setFramebufferScaleFactor(sharp.made); if (atDesk) { me.l = 2; me.inCab = false; surroundings(); realDesk.begin(); $('atdesk').hidden = true; }
+    await renderer.xr.setSession(s); renderer.xr.setFoveation(sharp.fov); let n = 0; const land = () => { n = 0; arrive = () => { if (++n > 3) { arrive = null; if (atDesk) { placeSeat(deskSeat()); realDesk.settled(); ui(); } else place(spot.x, spot.y, spot.yaw); mac.draw(); } }; }; land();
+    if (atDesk) renderer.xr.getReferenceSpace()?.addEventListener?.('reset', () => { if (me.seat === deskSeat()) land(); });   // you held the Meta button to face forward again
+    s.addEventListener('end', () => { arrive = null; realDesk.end(); for (const h of hands) { h.arc = h.found = null; h.typing = false; h.line.visible = h.dot.visible = false; } dots.visible = false; mark(false); showTip(null); washOver(null); rig.rotation.set(0, 0, 0); const p = nearestFloor(me.x, me.y, 3) || ARRIVE[me.l].at; [me.x, me.y] = p; me.seat = null; me.pitch = 0; setH(); ui(); mac.draw(); });
+  } catch (e) { if (atDesk) $('atdesk').hidden = false; else { $('vr').textContent = 'VR is blocked on this page'; $('vr').disabled = true; } console.warn(e); }
 }
 
 // ---------- every frame
 let last = 0, shown = '', height = 0, slidesNear = -1; const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 function frame(now) {
   const dt = Math.min(.1, (now - last) / 1000), prev = last; last = now; if (!still) U.t.value = now / 1000; runCab(dt); runExtras(dt, now);
-  if (renderer.xr.isPresenting) { if (arrive) arrive(); else headset(dt); keepUp((now - prev) / 1000); }
+  if (renderer.xr.isPresenting) { if (arrive) arrive(); else headset(dt); realDesk.tick(); keepUp((now - prev) / 1000); }
   else {
     const on = k => keys.has(k) ? 1 : 0, f = on('f') - on('b'), s = on('r') - on('l'), t = on('tl') - on('tr'); if (t) { me.turn = undefined; me.yaw += t * 1.7 * dt; }
     if (f || s) { const v = (on('run') ? RUN : WALK) * dt / Math.hypot(f, s), c = Math.cos(me.yaw), q = Math.sin(me.yaw); move((-q * f + c * s) * v, (c * f + q * s) * v); }
@@ -548,14 +551,15 @@ function frame(now) {
     rig.position.set(me.x, 0, -me.y); camera.position.set(0, height, 0); camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
     const r = canvas.clientWidth, h = canvas.clientHeight, key = r + 'x' + h; if (key !== shown && r && h) { shown = key; renderer.setSize(r, h, false); camera.aspect = r / h; camera.fov = scope ? 8.5 : r < h ? 82 : 68; camera.updateProjectionMatrix(); }
   }
-  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera; camera.updateMatrixWorld(); U.sunView.value.copy(SUN).transformDirection(cam.matrixWorldInverse); U.upView.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
+  camera.updateMatrixWorld();
   const n = nearScreen() + 2 * inTap(); if (n !== slidesNear) { slidesNear = n; ui(); } renderer.render(scene, camera);
 }
 
 try {
   poster = await createImageBitmap(await load('poster.jpg')).catch(() => null);
   await Promise.all([build(), Promise.race([Promise.all([document.fonts.load('600 40px "Zilla Slab"'), document.fonts.load('400 40px "Public Sans"'), document.fonts.load('600 40px "Public Sans"')]), wait(2500)]).catch(() => {})]);
-  city(); screens(); elevatorDoors(); extras(); setupHands(); headsetButton(); glowLevel(); $('msg').textContent = 'Polishing the copper'; await wait(30); capture('dusk', 2); capture('day', 2); surroundings();
+  city(); screens(); elevatorDoors(); extras(); setupHands(); headsetButton(); $('msg').textContent = 'Polishing the copper'; await wait(30);
+  LU.sun.value.copy(SUN); L.onChange(n => { U.dusk.value = n.dusk; U.dark.value = n.dark; artLevel(n); }); L.begin(); for (let k = 0; k < 2; k++) { mirrors(); while (seen.length) runMirrors(); } surroundings();
   renderer.setAnimationLoop(frame); $('bar').hidden = true; $('go').hidden = false; $('msg').textContent = 'Three floors in an old brewery, with a glass elevator through the copper vats and Minneapolis across the river.'; $('go').focus();
-  window.house = { me, cab, book, fire, record, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, surroundings, EXPOSURE, hotAt, cabButton, board, mac, stereo, panels, panelAt, hands, sharp };   // handy in the console and for tests
+  window.house = { me, cab, book, fire, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, surroundings, L, LU, setSky, setLights, mirrors, settle() { L.finish(); while (seen.length) runMirrors(); }, act, hotAt, cabButton, board, mac, stereo, panels, panelAt, hands, sharp, realDesk, deskSeat, keys_, D3 };   // handy in the console and for tests
 } catch (e) { console.error(e); $('bar').hidden = true; $('msg').textContent = 'The Brew House did not load. Reload the page to try again. (' + e.message + ')'; }
