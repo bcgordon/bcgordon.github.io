@@ -2,6 +2,9 @@
 // The model (house-0.bin, house-1.bin, house.json, t/light-*.jpg) comes from the Blender scene brew.py by way of bakeb.py; the pictures in t/ from texb.py and city.py.
 // Units are metres. Scene data is z-up (x, y, height); three.js is y-up, so (x, y, h) becomes (x, h, -y).
 import * as THREE from 'three';
+import { computer } from './computer.js';
+import { music as player } from './music.js';
+import { panel } from './panel.js';
 
 const $ = id => document.getElementById(id);
 const EYE = 1.65, SIT_EYE = 1.2, WALK = 2.4, RUN = 4.8, LEVEL = [0, 4.6, 9.2], SHAFT = { x: 0, y: -1.6 };
@@ -43,8 +46,8 @@ async function picture(name, { color = true, repeat = true, mip = true, shrink =
 
 // ---------- materials. The light is worked out ahead of time, once for morning and once for evening; the app only mixes the two.
 const LOOKS = {   // size: metres one picture covers. Colors are stored around 60% grey and multiplied by the color wanted.
-  stone: { size: 3, rough: .9, bump: 1.15 }, plaster: { size: 1.7, rough: .9, bump: .7 }, brick: { size: .92, rough: .88, bump: 1.1 }, concrete: { size: 2.6, rough: .42, bump: .25 }, planks: { size: 1.5, rough: .55, bump: .7 }, herring: { size: 1.5, rough: .42, bump: .5 },
-  oak: { size: 1.1, rough: .55, bump: .5 }, walnut: { size: 1.1, rough: .42, bump: .4 }, copper: { size: 1.3, rough: .25, bump: .12, metal: 1 }, cobble: { size: 1.6, rough: .85, bump: 1 }, linen: { size: .5, rough: .95, bump: .8 }, leather: { size: .6, rough: .5, bump: .6 },
+  stone: { size: 3, rough: .9, bump: .95 }, plaster: { size: 1.7, rough: .9, bump: .7 }, brick: { size: .92, rough: .88, bump: .8 }, concrete: { size: 2.6, rough: .42, bump: .25 }, planks: { size: 1.5, rough: .55, bump: .7 }, herring: { size: 1.5, rough: .42, bump: .5 },
+  oak: { size: 1.1, rough: .55, bump: .5 }, walnut: { size: 1.1, rough: .42, bump: .4 }, copper: { size: 1.3, rough: .25, bump: .12, metal: 1 }, cobble: { size: 1.6, rough: .85, bump: .8 }, linen: { size: .5, rough: .95, bump: .8 }, leather: { size: .6, rough: .5, bump: .6 },
 };
 const PLAIN = { brass: { roughness: .24, metalness: 1 }, chrome: { roughness: .2, metalness: 1 }, paint: { roughness: .45 }, flat: { roughness: .6 }, bottle: { roughness: .08 } };
 const U = { dusk: { value: 0 }, sunView: { value: new THREE.Vector3() }, upView: { value: new THREE.Vector3() }, t: { value: 0 } };
@@ -53,6 +56,9 @@ const STORED_LIGHT = /* glsl */`
     vec3 dayL = vDay * 3., duskL = vDusk * 1.5;
   #else
     vec3 dayL = texture2D( lightMap, vLightMapUv ).rgb * 3., duskL = texture2D( duskMap, vLightMapUv ).rgb * 1.5;
+  #endif
+  #ifdef USE_NORMALMAP   // where the bumps are finer than a pixel they make a rougher surface, not a sparkling one
+    vec3 fx = dFdx( geometryNormal ), fy = dFdy( geometryNormal ); material.roughness = sqrt( min( 1., material.roughness * material.roughness + min( ( dot( fx, fx ) + dot( fy, fy ) ) * .5, .18 ) ) );
   #endif
   vec3 stored = mix( dayL * 2.1 + duskL * .7, duskL * 1.7, dusk );
   #ifdef USE_NORMALMAP
@@ -110,13 +116,13 @@ async function build() {
     const L = LOOKS[look], o = { roughness: .5, metalness: 0, side: THREE.DoubleSide };
     if (p.photo) {
       Object.assign(o, { map: tex[p.mat], normalMap: tex[p.mat + '_n'] || null, roughness: tex[p.mat + '_r'] ? 1 : .7, roughnessMap: tex[p.mat + '_r'] || null, metalnessMap: tex[p.mat + '_r'] || null, metalness: tex[p.mat + '_r'] && /arm-modern|coffee|side-tall|stool|brass|steel|pendant|lounge/.test(p.mat) ? 1 : 0 });
-      if (p.mat.includes('leaves')) { o.alphaTest = .45; }
+      if (p.mat.includes('leaves')) { o.alphaTest = .45; o.alphaToCoverage = true; }
       if (/_glass$/.test(p.mat)) return made[key] = glass;
     } else if (L) {
       const map = tex[look].clone(), nor = tex[look + '_n'].clone(); map.repeat.setScalar(1 / L.size); nor.repeat.setScalar(1 / L.size);
       Object.assign(o, { map, normalMap: nor, normalScale: new THREE.Vector2(L.bump, L.bump), roughness: L.rough, metalness: L.metal || 0, color: new THREE.Color(lm ? hex : L.metal ? '#e2935f' : '#fff').multiplyScalar(1 / .6) });
     } else { Object.assign(o, PLAIN[look] || {}); if (look === 'brass') o.color = new THREE.Color('#c79a4b'); if (look === 'chrome') o.color = new THREE.Color('#c9ccce'); if (look === 'paint') { o.color = new THREE.Color('#fff'); } }
-    if (lm) { o.lightMap = tex['light-day-' + p.group]; o.lightMap.channel = 1; o.lightMap.anisotropy = 4; }
+    if (lm) { o.lightMap = tex['light-day-' + p.group]; o.lightMap.channel = 1; o.lightMap.anisotropy = 8; }
     const m = storedLight(new THREE.MeshStandardMaterial(o), !lm, lm ? tex['light-dusk-' + p.group] : null); if (lm) m.envMapIntensity = look === 'concrete' || look === 'herring' || look === 'planks' ? .8 : .45; return made[key] = m;
   };
   for (const p of H.parts) {
@@ -161,7 +167,7 @@ function city() {
   const river = new THREE.Mesh(new THREE.PlaneGeometry(420, 196).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: cityUniforms, vertexShader: vert, fragmentShader: `varying vec3 w; uniform sampler2D waves; uniform float t; ${CITY} ${eye}
     vec2 wv(vec2 p){ return texture2D(waves,p).xy*2.-1.; }
     void main(){ vec3 v=cameraPosition-w; float far=length(v); v/=far; vec2 p=w.xz; if(length(w-C)>259.) discard;
-      vec2 n=wv(p/13.+t*vec2(.010,.004))+wv(p.yx/8.3+t*vec2(-.008,.011))*.8+wv(p/39.+t*vec2(.005,-.003))*.9; n*=.26/(1.+far*.012);
+      vec2 n=wv(p/13.+t*vec2(.010,.004))+wv(p.yx/8.3+t*vec2(-.008,.011))*.8+wv(p/39.+t*vec2(.005,-.003))*.9; n*=.24/(1.+far*.022);
       vec3 N=normalize(vec3(n.x,1.,-n.y)), r=reflect(-v,N); r.y=abs(r.y)+.012; float f=.03+.97*pow(1.-max(dot(N,v),0.),5.);
       vec3 q=w+normalize(r)*220.; vec3 c=mix(mix(vec3(.030,.055,.055),vec3(.010,.014,.024),dusk),cityAt(normalize(q-C)),min(f,.85));
       c=mix(c,cityAt(normalize(w-C)),smoothstep(120.,215.,-w.z)); gl_FragColor=vec4(c,1.); ${end}}` }));
@@ -246,17 +252,41 @@ function screens() {
   const art = drawArt(), artMat = new THREE.MeshBasicMaterial({ map: art }), mon = drawMonitors(), monMat = new THREE.MeshBasicMaterial({ map: mon, toneMapped: false }); arts.push(artMat);
   plates.cab = canvasTexture(256, 676); plates.dusk = canvasTexture(300, 460);
   for (const s of H.screens) {
+    if (/^art(9|10|11)$/.test(s.kind)) continue;   // myStereo's screen hangs there now
     let m; const g = G[s.setup];
-    if (s.kind === 'conf' || s.kind === 'boss') m = quad(s, board.texture);
+    if (s.kind === 'conf' || s.kind === 'boss') m = quad(s, board.texture); else if (s.kind === 'desk4') { m = crop(quad(s, null, monMat), 512, 288, 512, 288, 1536, 864); D3.desk = m; }
     else if (s.kind === 'cab') { m = quad(s, plates.cab); plates.cabMesh = m; } else if (s.kind === 'dusk') m = quad(s, null, new THREE.MeshBasicMaterial({ map: plates.dusk }));
     else if (s.kind === 'darts') { const mat = new THREE.MeshBasicMaterial({ map: drawDarts(), transparent: true }); arts.push(mat); m = quad(s, null, mat); }
     else if (s.kind === 'menu') { const mat = new THREE.MeshBasicMaterial({ map: drawMenu() }); arts.push(mat); m = quad(s, null, mat); }
     else if (s.kind.startsWith('art')) { const i = +s.kind.slice(3), a = s.w / s.h, w = a < 1 ? 512 * a : 512, h = a < 1 ? 512 : 512 / a; m = crop(quad(s, null, artMat), (i % 4) * 512 + (512 - w) / 2, (i / 4 | 0) * 512 + (512 - h) / 2, w, h, 2048, 2048); }
     else { const i = +s.kind.slice(4) % 6; m = crop(quad(s, null, monMat), (i % 3) * 512, (i / 3 | 0) * 288, 512, 288, 1536, 864); }
-    m.name = s.kind; g.add(m);
+    m.name = s.kind; g.add(m); if (s.kind === 'conf' || s.kind === 'boss') D3[s.kind] = m;
   }
-  drawCabPanel(); drawSwitch();
+  drawCabPanel(); drawSwitch(); wired();
 }
+
+// ---------- your own computer and your own music: screens you can press
+const mac = computer(), panels = [], stereo = player(null, { say() {}, hushVideo() {}, ask() {} });   // panels: { m, l }
+function pressable(m, l) { panels.push({ m, l }); return m; }
+function wired() {
+  const slides = [['Back', () => board.step(-1)], ['Next slide', () => board.step(1)]], strip = (m, w, h, gap, l) => { const s = new THREE.Mesh(new THREE.PlaneGeometry(w, h)); s.position.copy(m.position); s.rotation.copy(m.rotation); s.translateY(-m.geometry.parameters.height / 2 - gap - h / 2); s.translateZ(.012); m.parent.add(s); return pressable(s, l); };
+  mac.screen(D3.conf, strip(D3.conf, 2.6, .17, .05, 1), slides); mac.screen(D3.boss, strip(D3.boss, 2.3, .15, .05, 2), slides);
+  // the left monitor on your desk. Bigger brings it up in front of the two of them
+  const d = D3.desk, home = d.position.clone(), turn = d.rotation.y, bar = strip(d, .62, .05, .012, 2), low = bar.position.clone(); let big = false, scr;
+  const size = on => { big = on; d.scale.setScalar(on ? 1.72 : 1); d.position.copy(on ? v3(6.2, 5.0, LEVEL[2] + 1.33) : home); d.rotation.y = on ? 0 : turn; bar.position.copy(on ? v3(6.2, 4.98, LEVEL[2] + .955) : low); bar.rotation.y = d.rotation.y; bar.scale.setScalar(on ? 1.25 : 1); scr.show(); };
+  const back = new THREE.Mesh(new THREE.BoxGeometry(d.geometry.parameters.width + .02, d.geometry.parameters.height + .02, .012), new THREE.MeshBasicMaterial({ color: '#14110f' })); back.position.z = -.008; back.visible = false; d.add(back);
+  scr = mac.screen(d, bar, [], { on: () => big, press: () => { size(!big); back.visible = big; } }); D3.deskSmall = () => { if (big && mac.status !== 'live') { size(false); back.visible = false; } };
+  // myStereo: over the juke box, and by the record player
+  const put = (w, at, yaw, g, l) => { const h = w * 1020 / 1500, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ toneMapped: false })), box = (q, c, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w + q, h + q, .022), new THREE.MeshStandardMaterial({ color: c, metalness: c === '#c79a4b' ? 1 : 0, roughness: .3 })); b.position.z = z; m.add(b); }; box(.05, '#c79a4b', -.02); box(.02, '#14110f', -.014); m.position.copy(v3(...at)); m.rotation.y = yaw; g.add(m); stereo.attach(m, [w, h]); return pressable(m, l); };
+  D3.juke = put(1.12, [9.52, 7.1, 2.02], -Math.PI / 2 - .12, G.L1, 0); D3.player = put(1.9, [-9.8, 3.66, LEVEL[2] + 1.86], Math.PI / 2, G.L3, 2); stereo.draw();
+}
+const PR = new THREE.Raycaster(), wash = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: .28, depthWrite: false, toneMapped: false })); wash.visible = false; wash.renderOrder = 8;
+function panelAt(o, d, reach = 10) {   // the button you point at on one of those screens, or the screen itself
+  PR.set(o, d); PR.far = reach; let best = null; for (const { m, l } of panels) { if (l !== me.l) continue; const q = PR.intersectObject(m, false)[0]; if (q && d.dot(tmp.set(0, 0, 1).applyQuaternion(m.quaternion)) < 0 && (!best || q.distance < best.distance)) best = q; }
+  if (!best) return null; for (let k = .15; k < best.distance - .45; k += .1) { const x = o.x + d.x * k, y = -(o.z + d.z * k), t = rawAt(x, y); if (t !== null && t >= 2.05 && o.y + d.y * k < LEVEL[me.l] + 2.6) return null; }
+  const { x, y } = best.uv, row = (best.object.userData.rows || []).findLast(r => x > r.left && x < r.right && 1 - y > r.top && 1 - y < r.bottom); return { m: best.object, row, at: best.point, far: best.distance };
+}
+function washOver(p) { wash.visible = !!p?.row; if (!p?.row) return; const [w, h] = p.m.userData.size, r = p.row; if (wash.parent !== p.m) p.m.add(wash); wash.scale.set(w * (r.right - r.left), h * (r.bottom - r.top), 1); wash.position.set(((r.left + r.right) / 2 - .5) * w, (.5 - (r.top + r.bottom) / 2) * h, .004); }
 
 // ---------- sound, made on the spot
 let AC = null, out = null;
@@ -294,7 +324,7 @@ function runCab(dt) {
 }
 
 // ---------- the bells and whistles
-const book = { open: false, a: 0 }, fire = { on: true, k: 1 }, record = { on: false, a: 0, beat: .82 }, tap = { t: -1 }, tap1 = { t: -1 }, juke = { on: false, beat: .5 }, cup = { t: -1 }, puffs = []; let night = false, dim = 0, lift = 0, scope = false, fade = null;
+const book = { open: false, a: 0 }, fire = { on: true, k: 1 }, record = { a: 0 }, tap = { t: -1 }, tap1 = { t: -1 }, cup = { t: -1 }, puffs = []; let night = false, dim = 0, lift = 0, scope = false, fade = null;
 const D3 = {};
 function sign(lines, w, h, at, yaw, g = G.L1) {   // painted letters: lines of text, size in metres, where the middle is
   const k = 512 / Math.max(w, h) * 2, t = canvasTexture(Math.round(w * k), Math.round(h * k)), c = t.image.getContext('2d'), W = t.image.width, H = t.image.height, row = H / lines.length;
@@ -318,25 +348,18 @@ function extras() {
   const st = canvasTexture(64, 64), q = st.image.getContext('2d'), gr = q.createRadialGradient(32, 32, 2, 32, 32, 31); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); q.fillStyle = gr; q.fillRect(0, 0, 64, 64); st.needsUpdate = true; D3.steam = st;
 }
 function puff(pos, dir, size, life) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: D3.steam, transparent: true, depthWrite: false, opacity: .6 })); s.position.copy(pos); s.renderOrder = 8; scene.add(s); puffs.push({ s, v: dir, size, life, t: 0 }); }
-function music(record) {   // a slow made-up tune: warm chords, a soft bass and the crackle of an old record
-  const bus = AC.createGain(), lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600; bus.gain.value = 0; bus.gain.linearRampToValueAtTime(.8, AC.currentTime + .6); lp.connect(bus); bus.connect(out); record.bus = bus; record.next = AC.currentTime + .4; record.bar = 0;
-  const m = n => 440 * 2 ** ((n - 69) / 12), CH = [[50, 65, 69, 72, 76], [43, 65, 69, 71, 76], [48, 64, 67, 71, 74], [45, 64, 67, 72, 74]], MEL = [[0, 81], [1.5, 79], [2, 76], [3, 74], null, [1, 76], [2.5, 79], [3, 77]];
-  const bar = () => { if (!record.on) return; const t = record.next, b = record.beat, c = CH[record.bar % 4]; for (const [q, l, v] of [[0, 2.6, .055], [2.5, 1.6, .035]]) c.slice(1).forEach((n, i) => { tone(m(n), t + q * b + i * .018, l * b * 1.3, v, 'triangle', lp, .02); tone(m(n) * 2, t + q * b + i * .018, l * b * .6, v * .25, 'sine', lp, .01); }); tone(m(c[0]), t, b * 1.8, .16, 'sine', lp, .02); tone(m(c[0] + 7), t + b * 2.5, b * 1.2, .11, 'sine', lp, .02); for (let k = 0; k < 4; k++) { hiss(t + k * b, .12, k % 2 ? .035 : .015, 5200, .6, 'bandpass', bus, .004); hiss(t + (k + .64) * b, .06, .012, 7000, .7, 'bandpass', bus, .003); } const p = record.bar % 8; if (p > 1) for (const q of MEL) if (q && Math.random() < .55) tone(m(q[1] - (p % 4 === 1 ? 2 : 0)), t + q[0] * b, b * 1.4, .05, 'sine', lp, .02); for (let k = 0; k < 7; k++) hiss(t + Math.random() * 4 * b, .006, .05, 3000 + Math.random() * 3000, 2, 'bandpass', bus, .001); record.next = t + 4 * b; record.bar++; record.timer = setTimeout(bar, Math.max(50, (record.next - AC.currentTime - .4) * 1000)); };
-  bar();
-}
 function setNight(on) { if (night === on || fade) return; night = on; drawSwitch(); ui(); if (still) { U.dusk.value = +on; glowLevel(); surroundings(); renderer.toneMappingExposure = on ? EXPOSURE.dusk : EXPOSURE.day; return; } fade = { from: U.dusk.value, to: +on, t: 0 }; }
 function toggleBook() { book.open = !book.open; const t = audio() && AC.currentTime; if (AC) { hiss(t, 1.7, .12, 260, 1.2, 'bandpass', out, .2); tone(92, t, .25, .12, 'square'); tone(60, t + 1.65, .3, .2, 'triangle'); } if (!book.open && me.l === 2 && me.x < -5 && me.y < -3.2) { me.path = null; } }
 const pour = p => { if (p.t >= 0 && p.t < 4) return; p.t = 0; if (audio()) hiss(AC.currentTime, 3.2, .06, 1500, .8, 'bandpass', out, .1); };
-const play = r => { r.on = !r.on; if (!audio()) return; if (r.on) { for (const q of [record, juke]) if (q !== r && q.on) play(q); music(r); } else { clearTimeout(r.timer); const b = r.bus; if (!b) return; b.gain.cancelScheduledValues(AC.currentTime); b.gain.setValueAtTime(b.gain.value, AC.currentTime); b.gain.linearRampToValueAtTime(0, AC.currentTime + .4); setTimeout(() => b.disconnect(), 700); } };
 const ACT = {
   call1: () => sendCab(0), call2: () => sendCab(1), call3: () => sendCab(2), conf: () => { board.step(1); }, boss: () => { board.step(1); }, dusk: () => { if (audio()) tone(180, AC.currentTime, .09, .25, 'square'); setNight(!night); }, scope: () => lookThrough(true),
   coffee: () => { if (cup.t >= 0 && cup.t < 4) return; cup.t = 0; D3.cup.visible = true; if (audio()) { const t = AC.currentTime; hiss(t, .5, .12, 900, 1, 'bandpass'); hiss(t + .4, 3, .06, 420, 1.2); tone(98, t + .4, 3, .06, 'sawtooth', out, .3); } },
-  deskbell: () => { if (audio()) bell(2093, .14, 1.8); }, record: () => play(record),
+  deskbell: () => { if (audio()) bell(2093, .14, 1.8); }, record: () => stereo.playAt('office'),
   fire: () => { fire.on = !fire.on; if (audio()) hiss(AC.currentTime, .6, .12, fire.on ? 700 : 2400, .6); }, book: toggleBook,
   whistle: () => { if (audio()) { const t = AC.currentTime; hiss(t, 2.4, .16, 2400, .5, 'highpass', out, .08); for (const f of [392, 494, 587, 784]) { const o = tone(f, t, 2.6, .1, 'triangle', out, .15); o.frequency.setValueAtTime(f * .9, t); o.frequency.linearRampToValueAtTime(f, t + .25); o.frequency.setValueAtTime(f, t + 2); o.frequency.linearRampToValueAtTime(f * .82, t + 2.5); } } for (let i = 0; i < 16; i++) setTimeout(() => puff(v3(-6.5, -2.95, 9.2 + 2.2), new THREE.Vector3((Math.random() - .5) * .5, .9 + Math.random() * .5, .25 + (Math.random() - .5) * .4), .3, 1.8), i * 130); },
-  bell: () => { D3.ring = 1; if (audio()) bell(523, .2, 4.5); }, tap: () => pour(tap), tap1: () => pour(tap1), juke: () => play(juke),
+  bell: () => { D3.ring = 1; if (audio()) bell(523, .2, 4.5); }, tap: () => pour(tap), tap1: () => pour(tap1), juke: () => stereo.playAt('tap'),
 };
-const LABEL = { record: () => record.on ? 'Lift the needle' : 'Play a record', fire: () => fire.on ? 'Put the fire out' : 'Light the fire', dusk: () => night ? 'Back to morning' : 'Turn it to evening', book: () => book.open ? 'Close the bookcase' : 'Pull the green book', tap: () => tap.t >= 4 ? 'Pour another' : 'Pour a beer', tap1: () => tap1.t >= 4 ? 'Pour another' : 'Pour a beer', juke: () => juke.on ? 'Stop the juke box' : 'Play the juke box' };
+const LABEL = { record: () => stereo.playing ? 'Stop the music' : 'Play music', fire: () => fire.on ? 'Put the fire out' : 'Light the fire', dusk: () => night ? 'Back to morning' : 'Turn it to evening', book: () => book.open ? 'Close the bookcase' : 'Pull the green book', tap: () => tap.t >= 4 ? 'Pour another' : 'Pour a beer', tap1: () => tap1.t >= 4 ? 'Pour another' : 'Pour a beer', juke: () => stereo.playing ? 'Stop the music' : 'Play music' };
 let before = null;
 function lookThrough(on) {   // the telescope: a long lens on the tallest towers
   if (on === scope || renderer.xr.isPresenting && on) return; scope = on; document.body.classList.toggle('scope', on); camera.near = on ? .5 : .05;
@@ -349,8 +372,10 @@ function runExtras(dt, now) {
   renderer.toneMappingExposure = (EXPOSURE.day + (EXPOSURE.dusk - EXPOSURE.day) * U.dusk.value) * (1 - dim * (.5 - .25 * U.dusk.value)) * (1 + .35 * lift * (1 - U.dusk.value));
   const w = book.open ? 1 : 0; if (book.a !== w) { book.a = still ? w : clamp(book.a + Math.sign(w - book.a) * dt / 1.6, 0, 1); G.BOOK.rotation.y = 1.75 * ease(book.a); }
   fire.k += ((fire.on ? 1 : 0) - fire.k) * Math.min(1, dt * 3); D3.flame.uniforms.k.value = fire.k; D3.flames.visible = fire.k > .02 && me.l === 2;
-  if (record.on) { record.a += dt * 3.49; D3.disc.rotation.y = -record.a; } if (record.bus && record.on && AC) record.bus.gain.setTargetAtTime(me.l === 2 ? 1.1 / (1 + .12 * Math.hypot(me.x + 9.5, me.y - 4.6)) : me.l === 1 ? .12 : .03, AC.currentTime, .3);
-  if (juke.bus && juke.on && AC) juke.bus.gain.setTargetAtTime(me.l === 0 ? 1.1 / (1 + .1 * Math.hypot(me.x - 9.5, me.y - 7.3)) : me.l === 1 ? .1 : .03, AC.currentTime, .3);
+  if (stereo.playing && stereo.home === 'office') { record.a += dt * 3.49; D3.disc.rotation.y = -record.a; }
+  stereo.hear({ tap: me.l === 0 ? 1 / (1 + .1 * Math.hypot(me.x - 9.5, me.y - 7.3)) : me.l === 1 ? .09 : .03, office: me.l === 2 ? 1 / (1 + .1 * Math.hypot(me.x + 9.5, me.y - 4.2)) : me.l === 1 ? .09 : .03 });
+  D3.deskSmall?.(); stereo.move(me.l === 0 && Math.hypot(me.x - 9.52, me.y - 7.1) < 10.3 ? 'tap' : me.l === 2 && Math.hypot(me.x + 9.8, me.y - 3.66) < 10.3 ? 'office' : '');   // as far as its buttons can be pressed from
+  mac.near(nearScreen() || me.l === 2 && me.x > 2.5);
   if (D3.ring > 0) { D3.ring = Math.max(0, D3.ring - dt / 3.5); D3.bell.rotation.x = Math.sin((1 - D3.ring) * 24) * .5 * D3.ring; }
   for (const p of [tap, tap1]) if (p.t >= 0 && p.t < 4) { p.t = Math.min(4, p.t + dt); const k = clamp(p.t / 3.2, .001, 1), [, beer, foam, stream] = p.g.children; beer.scale.y = k; foam.visible = p.t > .4; foam.position.y = .138 * k + .006; stream.visible = p.t < 3.2; }
   if (cup.t >= 0) { const o = cup.t; cup.t += dt; D3.cof.position.y = .008 + .04 * clamp((cup.t - .5) / 2.8, 0, 1); D3.cof.scale.setScalar(.72 + .28 * clamp((cup.t - .5) / 2.8, 0, 1)); if (Math.floor(cup.t * 3) !== Math.floor(o * 3) && cup.t < 9 && cup.t > 1) puff(D3.cup.position.clone().add(new THREE.Vector3(0, .07, 0)), new THREE.Vector3((Math.random() - .5) * .05, .12, 0), .07, 1.6); }
@@ -399,7 +424,7 @@ function move(dx, dy) {   // slide along whatever is in the way
 const hit = { ok: false, x: 0, y: 0, h: 0, seat: null, hot: null }, tmp = new THREE.Vector3(), PM = new THREE.Matrix4(), PA = new THREE.Vector3(), PB = new THREE.Vector3(), RAY = new THREE.Ray();
 function cabButton(o, d, reach = 3) { if (!me.inCab) return null; const m = plates.cabMesh; m.updateWorldMatrix(true, false); PM.copy(m.matrixWorld).invert(); PA.copy(o).applyMatrix4(PM); PB.copy(d).transformDirection(PM); if (PA.z < 0 || PB.z > -.02) return null; const k = -PA.z / PB.z, x = PA.x + PB.x * k, y = PA.y + PB.y * k; if (k > reach || Math.abs(x) > .13 || Math.abs(y) > .31) return null; return 2 - clamp(Math.floor((.29 - y) / .194), 0, 2); }
 function hotAt(o, d, reach = 5) {
-  RAY.set(o, d); let best = null, bd = reach; for (const h of hots) { if (h.l !== me.l) continue; const p = RAY.intersectBox(h.box, tmp); if (!p) continue; const k = p.distanceTo(o); if (k < bd) { bd = k; best = h; } }
+  RAY.set(o, d); let best = null, bd = reach; for (const h of hots) { if (h.l !== me.l || mac.status !== 'idle' && /^(conf|boss)$/.test(h.id)) continue; const p = RAY.intersectBox(h.box, tmp); if (!p) continue; const k = p.distanceTo(o); if (k < bd) { bd = k; best = h; } }
   if (best) for (let k = .15; k < bd - (best.id === 'tap' ? 1 : .25); k += .1) { const x = o.x + d.x * k, y = -(o.z + d.z * k), t = rawAt(x, y); if (t !== null && t >= 2.05 && o.y + d.y * k < LEVEL[me.l] + 2.6) return null; }   // a wall is in the way
   return best;
 }
@@ -420,19 +445,19 @@ function showTip(h, dist = 2) { if (!h) { tip.visible = false; return; } const s
 
 // ---------- mouse, touch and keys
 const keys = new Set(), ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let drag = null;
-function aim(e) { const b = canvas.getBoundingClientRect(); ndc.set((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2); ray.setFromCamera(ndc, camera); const { origin: o, direction: d } = ray.ray, c = cabButton(o, d); if (plates.hover !== c) { plates.hover = c; drawCabPanel(); } if (c !== null) { trace(o, d, false); hit.ok = false; hit.seat = null; hit.cab = c; return hit; } const h = hotAt(o, d); trace(o, d, false); if (h) { hit.ok = false; hit.seat = null; hit.hot = h; } return hit; }
+function aim(e) { const b = canvas.getBoundingClientRect(); ndc.set((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2); ray.setFromCamera(ndc, camera); const { origin: o, direction: d } = ray.ray, c = cabButton(o, d); if (plates.hover !== c) { plates.hover = c; drawCabPanel(); } if (c !== null) { trace(o, d, false); hit.ok = false; hit.seat = null; hit.cab = c; hit.panel = null; washOver(null); return hit; } const q = panelAt(o, d); washOver(q); hit.panel = q; if (q) { hit.ok = false; hit.seat = hit.hot = hit.cab = null; return hit; } const h = hotAt(o, d); trace(o, d, false); if (h) { hit.ok = false; hit.seat = null; hit.hot = h; } return hit; }
 canvas.addEventListener('pointerdown', e => { if (drag) return; canvas.focus(); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: 0 }; try { canvas.setPointerCapture(e.pointerId); } catch {} });
 canvas.addEventListener('pointermove', e => {
   if (!grid || renderer.xr.isPresenting) return;
-  if (!drag) { if (e.pointerType === 'mouse' && !scope) { const h = aim(e); mark(h.ok); showTip(h.hot); canvas.classList.toggle('over', h.ok || !!h.hot || h.cab !== null); } return; }
+  if (!drag) { if (e.pointerType === 'mouse' && !scope) { const h = aim(e); mark(h.ok); showTip(h.hot); canvas.classList.toggle('over', h.ok || !!h.hot || h.cab !== null || !!h.panel?.row); } return; }
   if (e.pointerId !== drag.id) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.hypot(dx, dy);
   if (drag.far > 6) { me.turn = undefined; const k = (scope ? .16 : 1.9) / canvas.clientHeight; me.yaw += dx * k; me.pitch = clamp(me.pitch + dy * k, -1.3, 1.3); if (scope) { me.yaw = clamp(me.yaw, -.1, .26); me.pitch = clamp(me.pitch, -.01, .13); } mark(false); showTip(null); }
 });
-function press(h) { if (h.cab !== null) { sendCab(h.cab); return true; } if (h.hot) { showTip(null); ACT[h.hot.id](); return true; } return false; }
+function press(h) { if (h.panel) { h.panel.row?.go(); washOver(null); return true; } stereo.deaf(); if (h.cab !== null) { sendCab(h.cab); return true; } if (h.hot) { showTip(null); ACT[h.hot.id](); return true; } return false; }
 function drop(e) { if (!drag || e.pointerId !== drag.id) return; const tap_ = e.type === 'pointerup' && drag.far <= 6; drag = null; if (!tap_ || !grid || scope) return; audio(); const h = aim(e); if (press(h) || !h.ok) return; me.trip++; if (h.seat) { const s = h.seat; walkTo(s.x, s.y, () => sit(s)); } else walkTo(h.x, h.y); }
-canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop); canvas.addEventListener('pointerleave', () => { mark(false); showTip(null); });
+canvas.addEventListener('pointerup', drop); canvas.addEventListener('pointercancel', drop); canvas.addEventListener('pointerleave', () => { mark(false); showTip(null); washOver(null); });
 const MOVES = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', KeyD: 'r', ArrowLeft: 'tl', ArrowRight: 'tr', KeyQ: 'tl', KeyE: 'tr', ShiftLeft: 'run', ShiftRight: 'run' };
-addEventListener('keydown', e => { if (!grid || e.metaKey || e.ctrlKey || e.altKey || !$('start').hidden) return; const m = MOVES[e.code]; if (m) { keys.add(m); if (e.code.startsWith('Arrow')) e.preventDefault(); } if (e.repeat) return; if (e.code === 'KeyN') board.step(1); if (e.code === 'KeyP') board.step(-1); if (e.code === 'Escape') stand(); if (/^Digit[123]$/.test(e.code)) { if (me.inCab) sendCab(e.code[5] - 1); else visit(e.code[5] - 1); } });
+addEventListener('keydown', e => { if (!grid || e.metaKey || e.ctrlKey || e.altKey || !$('start').hidden) return; if (stereo.typed(e.key)) { e.preventDefault(); return; } const m = MOVES[e.code]; if (m) { keys.add(m); if (e.code.startsWith('Arrow')) e.preventDefault(); } if (e.repeat) return; if (e.code === 'KeyN') board.step(1); if (e.code === 'KeyP') board.step(-1); if (e.code === 'Escape') stand(); if (/^Digit[123]$/.test(e.code)) { if (me.inCab) sendCab(e.code[5] - 1); else visit(e.code[5] - 1); } });
 addEventListener('keyup', e => keys.delete(MOVES[e.code])); addEventListener('blur', () => keys.clear());
 
 // ---------- buttons under the view
@@ -452,42 +477,66 @@ $('how').textContent = matchMedia('(pointer: coarse)').matches ? 'Tap the floor 
 $('go').onclick = () => { audio(); $('start').style.opacity = 0; setTimeout(() => { $('start').hidden = true; }, still ? 0 : 500); $('rooms').hidden = $('help').hidden = false; ui(); canvas.focus(); };
 
 // ---------- headset
-const hands = []; let snapped = false, wasA = false, wasB = false, arrive = null;
+const hands = []; let arrive = null;
 function place(x, y, yaw) { const f = floorAt(x, y) ?? 0; if (yaw !== undefined) { const e = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ'); rig.rotation.y = yaw - e.y; } const c = camera.position.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, rig.rotation.y); rig.position.x = x - c.x; rig.position.z = -y - c.z; me.x = x; me.y = y; me.h = f; me.seat = null; me.inCab = inShaft(x, y) < 1.0; rig.position.y = base() + f; }
 function placeSeat(s) { place(s.x, s.y, s.yaw); me.inCab = false; me.seat = s; me.h = s.z - LEVEL[s.l]; rig.position.y = s.z + SIT_EYE - camera.position.y; }
-const O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion();
+// Getting about works as in BC's other VR places: push either thumbstick to 12 o'clock to throw an arc, let go to jump there; either stick to the side turns you 30 degrees.
+// Or point and pull the trigger (or pinch), at the floor, a seat, or anything that works.
+const O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), GOLD = new THREE.Color(0xf0d396), NO = new THREE.Color(0xc8563f), STEP = new THREE.Matrix4();
 const point = h => { h.c.getWorldPosition(O); D.set(0, 0, -1).applyQuaternion(h.c.getWorldQuaternion(Q)); };
+const dots = new THREE.InstancedMesh(new THREE.SphereGeometry(.0085, 8, 6), new THREE.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .85, toneMapped: false }), 40); dots.frustumCulled = false; dots.visible = false; dots.renderOrder = 9; scene.add(dots);
 function setupHands() {
   for (let i = 0; i < 2; i++) {
-    const c = renderer.xr.getController(i), line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#f0a94a', toneMapped: false })); line.frustumCulled = false; line.visible = false; scene.add(line);
-    c.add(new THREE.Mesh(new THREE.CapsuleGeometry(.018, .09, 4, 10).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#efe4cf' }))); rig.add(c); const h = { c, line, down: false }; hands.push(h);
-    c.addEventListener('selectstart', () => { h.down = true; audio(); });
-    c.addEventListener('selectend', () => { if (!h.down) return; h.down = false; h.line.visible = false; mark(false); point(h); const b = cabButton(O, D); if (b !== null) return sendCab(b); const q = hotAt(O, D, 4); if (q) return ACT[q.id](); trace(O, D, true); if (!hit.ok) return; if (hit.seat) placeSeat(hit.seat); else place(hit.x, hit.y); });
+    const c = renderer.xr.getController(i), gold = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: .7, toneMapped: false }), line = new THREE.Mesh(new THREE.CylinderGeometry(.0016, .0016, 1, 6).rotateX(-Math.PI / 2).translate(0, 0, -.5), gold), dot = new THREE.Mesh(new THREE.SphereGeometry(.009, 12, 8), new THREE.MeshBasicMaterial({ color: GOLD, toneMapped: false })); line.visible = dot.visible = false; line.renderOrder = dot.renderOrder = 9;
+    c.add(new THREE.Mesh(new THREE.CapsuleGeometry(.018, .09, 4, 10).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#efe4cf' })), line); scene.add(dot); rig.add(c); const h = { c, line, dot, src: null, arc: null, turned: false, found: null }; hands.push(h);
+    c.addEventListener('connected', e => { h.src = e.data; }); c.addEventListener('disconnected', () => { h.src = null; h.arc = null; h.found = null; line.visible = dot.visible = false; });
+    c.addEventListener('selectstart', () => { audio(); if (h.arc) return; const f = find(h); if (!f) return; if (f.panel) { h.src?.gamepad?.hapticActuators?.[0]?.pulse?.(.2, 15); f.panel.row?.go(); return; } stereo.deaf(); if (f.cab !== undefined) sendCab(f.cab); else if (f.hot) ACT[f.hot.id](); else if (f.to) jump(f.to); });
   }
+}
+function find(h) {   // what this hand points at, along a straight line
+  point(h); const b = cabButton(O, D); if (b !== null) return { cab: b, far: .6 }; const p = panelAt(O, D); if (p) return { panel: p, far: p.far, at: p.at }; const q = hotAt(O, D, 4); if (q) return { hot: q, far: O.distanceTo(q.box.clampPoint(O, new THREE.Vector3())) };
+  trace(O, D, false); if (!hit.ok) return null; const at = v3(hit.x, hit.y, hit.h + .03); return { to: { x: hit.x, y: hit.y, h: hit.h, seat: hit.seat }, at, far: O.distanceTo(at) };
+}
+const jump = to => { if (to.seat) placeSeat(to.seat); else place(to.x, to.y); ui(); };
+function turnBy(a) { camera.getWorldPosition(O); rig.rotation.y += a; const c = camera.position.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, rig.rotation.y); rig.position.x = O.x - c.x; rig.position.z = O.z - c.z; rig.updateMatrixWorld(true); }
+function throwArc(h) {   // the way a ball would go if you tossed it from your hand
+  point(h); const path = []; trace(O, D, true, path); return { path, to: hit.ok ? { x: hit.x, y: hit.y, h: hit.h, seat: hit.seat } : null };
 }
 function headset(dt) {
   camera.getWorldPosition(O); if (!me.seat) { me.x = O.x; me.y = -O.z; const r = inShaft(me.x, me.y); me.inCab = r < 1.0 && (cab.phase !== 'open' ? me.inCab : cab.l === me.l); }
-  let near = null, cb = null; for (const h of hands) { point(h); const b = cabButton(O, D); if (b !== null) cb = b; const q = b === null && hotAt(O, D, 4); if (q) near ||= q; }
-  if (plates.hover !== cb) { plates.hover = cb; drawCabPanel(); } showTip(near);
-  for (const h of hands) if (h.down) { point(h); const q = cabButton(O, D) !== null || hotAt(O, D, 4), t = []; if (q) t.push(O.clone(), O.clone().addScaledVector(D, 4)); else trace(O, D, true, t); h.line.geometry.dispose(); h.line.geometry = new THREE.BufferGeometry().setFromPoints(t); h.line.visible = true; h.line.material.color.set(q || hit.ok ? '#f0a94a' : '#b7aa99'); mark(!q && hit.ok); break; }
-  let mx = 0, my = 0, turn = 0, a = false, b = false; for (const s of renderer.xr.getSession().inputSources) { const g = s.gamepad; if (!g || g.axes.length < 4) continue; if (s.handedness === 'left') { mx = g.axes[2]; my = -g.axes[3]; } else { turn = g.axes[2]; a = !!g.buttons[4]?.pressed; b = !!g.buttons[5]?.pressed; } }
-  camera.getWorldPosition(O);
-  if (Math.abs(turn) > .6 && !snapped) { snapped = true; rig.rotation.y -= Math.sign(turn) * Math.PI / 6; const c = camera.position.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, rig.rotation.y); rig.position.x = O.x - c.x; rig.position.z = O.z - c.z; } else if (Math.abs(turn) < .3) snapped = false;
-  if (Math.hypot(mx, my) > .2) { if (me.seat) place(...(nearestFloor(me.x, me.y, 3) || ARRIVE[me.l].at)); camera.getWorldDirection(D); const l = Math.hypot(D.x, D.z) || 1, fx = D.x / l, fy = -D.z / l; if (floorAt(me.x, me.y) === null) { const p = nearestFloor(me.x, me.y); if (p) place(...p); } me.h = floorAt(me.x, me.y) ?? me.h; const x1 = me.x, y1 = me.y; move((fx * my + fy * mx) * WALK * dt, (fy * my - fx * mx) * WALK * dt); rig.position.x += me.x - x1; rig.position.z -= me.y - y1; }
-  if (!me.seat) { const y = base() + me.h; rig.position.y = me.inCab ? y : rig.position.y + (y - rig.position.y) * Math.min(1, dt * 12); }
-  if (a && !wasA) board.step(1); if (b && !wasB) board.step(-1); wasA = a; wasB = b;
+  for (const h of hands) {
+    const a = h.src?.gamepad?.axes; if (!a || a.length < 4) { h.arc = null; continue; } const x = a[2], y = a[3], far = Math.hypot(x, y);
+    if (h.arc) { if (far < .45) { const to = h.arc.to; h.arc = null; h.turned = false; if (to) jump(to); } else h.arc = throwArc(h); continue; }
+    if (far < .4) h.turned = false; if (h.turned) continue; if (Math.abs(x) > .7 && Math.abs(x) > Math.abs(y)) { turnBy(-Math.sign(x) * Math.PI / 6); h.turned = true; } else if (y < -.65 && Math.abs(x) < -y * .7) { h.turned = true; h.arc = throwArc(h); }
+  }
+  const arc = hands.find(h => h.arc)?.arc; dots.visible = !!arc; if (arc) { arc.path.slice(0, 40).forEach((p, i) => dots.setMatrixAt(i, STEP.makeTranslation(p.x, p.y, p.z))); dots.count = Math.min(40, arc.path.length); dots.instanceMatrix.needsUpdate = true; dots.material.color.copy(arc.to ? GOLD : NO); }
+  let near = null, cb = null, over = null, to = arc?.to; for (const h of hands) {
+    const f = h.found = h.src && !h.arc ? find(h) : null; h.line.visible = !!f; h.dot.visible = !!f?.at; if (!f) continue; h.line.scale.z = Math.min(f.far, 8); if (f.at) { h.dot.position.copy(f.at); h.dot.scale.setScalar(f.panel ? 1.7 : 1); } if (f.cab !== undefined) cb = f.cab; near ||= f.hot; if (f.panel?.row) over ||= f.panel; if (!arc) to ||= f.to;
+  }
+  if (plates.hover !== cb) { plates.hover = cb; drawCabPanel(); } showTip(near); washOver(over); marker.visible = !!to; if (to) marker.position.copy(v3(to.x, to.y, to.h + .03));
+  if (!me.seat) { me.h = floorAt(me.x, me.y) ?? me.h; const y = base() + me.h; rig.position.y = me.inCab ? y : rig.position.y + (y - rig.position.y) * Math.min(1, dt * 12); }
+}
+
+// How sharp the picture is in the headset. It starts sharper than the headset asks for, and gives some back if the headset can't keep up.
+const memo = { get: () => { try { return +localStorage.getItem('brew-house-sharp') || 1.35; } catch { return 1.35; } }, set: v => { try { localStorage.setItem('brew-house-sharp', v); } catch { /* only for this visit */ } } };
+const sharp = { made: 1.35, now: 1, top: 1, fov: .3, sum: 0, n: 0, good: 0, bad: 0, fps: 0 };
+function keepUp(dt) {
+  const s = renderer.xr.getSession(), pose = renderer.xr.getFrame()?.getViewerPose?.(renderer.xr.getReferenceSpace()); if (sharp.now < 1 && pose) for (const v of pose.views) v.requestViewportScale?.(sharp.now);
+  if (dt > .09 || s.visibilityState !== 'visible') return; sharp.sum += dt; if (++sharp.n < 120) return; const want = s.frameRate || 72; sharp.fps = sharp.n / sharp.sum; sharp.sum = sharp.n = 0;
+  if (sharp.fps < want * .9) { sharp.good = 0; if (sharp.fov < .7) sharp.fov = Math.min(1, sharp.fov + .35); else { sharp.top = sharp.now; sharp.now = Math.max(.62, sharp.now - .1); if (++sharp.bad > 2) memo.set(Math.max(.9, sharp.made * sharp.now).toFixed(2)); } renderer.xr.setFoveation(sharp.fov); }
+  else if (++sharp.good > 8 && sharp.now + .05 < sharp.top) { sharp.now += .05; sharp.good = 0; }
 }
 async function headsetButton() {
-  let ok = false; try { ok = await navigator.xr?.isSessionSupported('immersive-vr'); } catch {} if (!ok) return; $('vr').hidden = false; $('how').textContent += ' In a headset, hold the trigger to aim and let go to move, sit or press. The left stick walks, the right stick turns, and A and B change the slide.';
-  $('vr').onclick = async () => { try { const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] }); if (scope) lookThrough(false); audio(); const spot = { ...me }; me.path = null; me.seat = null; await renderer.xr.setSession(s); renderer.xr.setFoveation(.8); let n = 0; arrive = () => { if (++n > 3) { arrive = null; place(spot.x, spot.y, spot.yaw); } };
-    s.addEventListener('end', () => { arrive = null; for (const h of hands) { h.down = false; h.line.visible = false; } mark(false); showTip(null); rig.rotation.set(0, 0, 0); const p = nearestFloor(me.x, me.y, 3) || ARRIVE[me.l].at; [me.x, me.y] = p; me.seat = null; me.pitch = 0; setH(); ui(); }); } catch (e) { $('vr').textContent = 'VR is blocked on this page'; $('vr').disabled = true; console.warn(e); } };
+  let ok = false; try { ok = await navigator.xr?.isSessionSupported('immersive-vr'); } catch {} if (!ok) return; $('vr').hidden = false; $('how').textContent += ' In a headset, push either thumbstick forward to aim and let go to jump there, or push it sideways to turn. Or point and pull the trigger to go, sit or press.';
+  $('vr').onclick = async () => { try { const s = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] }); if (scope) lookThrough(false); audio(); const spot = { ...me }; me.path = null; me.seat = null; sharp.made = memo.get(); Object.assign(sharp, { now: 1, top: 1, fov: .3, sum: 0, n: 0, good: 0, bad: 0 }); renderer.xr.setFramebufferScaleFactor(sharp.made); await renderer.xr.setSession(s); renderer.xr.setFoveation(sharp.fov); let n = 0; arrive = () => { if (++n > 3) { arrive = null; place(spot.x, spot.y, spot.yaw); } };
+    s.addEventListener('end', () => { arrive = null; for (const h of hands) { h.arc = h.found = null; h.line.visible = h.dot.visible = false; } dots.visible = false; mark(false); showTip(null); washOver(null); rig.rotation.set(0, 0, 0); const p = nearestFloor(me.x, me.y, 3) || ARRIVE[me.l].at; [me.x, me.y] = p; me.seat = null; me.pitch = 0; setH(); ui(); }); } catch (e) { $('vr').textContent = 'VR is blocked on this page'; $('vr').disabled = true; console.warn(e); } };
 }
 
 // ---------- every frame
 let last = 0, shown = '', height = 0, slidesNear = -1; const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 function frame(now) {
-  const dt = Math.min(.1, (now - last) / 1000); last = now; if (!still) U.t.value = now / 1000; runCab(dt); runExtras(dt, now);
-  if (renderer.xr.isPresenting) { if (arrive) arrive(); else headset(dt); }
+  const dt = Math.min(.1, (now - last) / 1000), prev = last; last = now; if (!still) U.t.value = now / 1000; runCab(dt); runExtras(dt, now);
+  if (renderer.xr.isPresenting) { if (arrive) arrive(); else headset(dt); keepUp((now - prev) / 1000); }
   else {
     const on = k => keys.has(k) ? 1 : 0, f = on('f') - on('b'), s = on('r') - on('l'), t = on('tl') - on('tr'); if (t) { me.turn = undefined; me.yaw += t * 1.7 * dt; }
     if (f || s) { const v = (on('run') ? RUN : WALK) * dt / Math.hypot(f, s), c = Math.cos(me.yaw), q = Math.sin(me.yaw); move((-q * f + c * s) * v, (c * f + q * s) * v); }
@@ -508,5 +557,5 @@ try {
   await Promise.all([build(), Promise.race([Promise.all([document.fonts.load('600 40px "Zilla Slab"'), document.fonts.load('400 40px "Public Sans"'), document.fonts.load('600 40px "Public Sans"')]), wait(2500)]).catch(() => {})]);
   city(); screens(); elevatorDoors(); extras(); setupHands(); headsetButton(); glowLevel(); $('msg').textContent = 'Polishing the copper'; await wait(30); capture('dusk', 2); capture('day', 2); surroundings();
   renderer.setAnimationLoop(frame); $('bar').hidden = true; $('go').hidden = false; $('msg').textContent = 'Three floors in an old brewery, with a glass elevator through the copper vats and Minneapolis across the river.'; $('go').focus();
-  window.house = { me, cab, book, fire, record, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, surroundings, EXPOSURE, hotAt, cabButton, board };   // handy in the console and for tests
+  window.house = { me, cab, book, fire, record, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, surroundings, EXPOSURE, hotAt, cabButton, board, mac, stereo, panels, panelAt, hands, sharp };   // handy in the console and for tests
 } catch (e) { console.error(e); $('bar').hidden = true; $('msg').textContent = 'The Brew House did not load. Reload the page to try again. (' + e.message + ')'; }
