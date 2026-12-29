@@ -18,7 +18,7 @@ const v3 = (x, y, h) => new THREE.Vector3(x, h, -y), clamp = (v, a, b) => Math.m
 
 // ---------- picture
 const canvas = $('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
   'vec3 CustomToneMapping( vec3 color ) { return color; }',
@@ -208,7 +208,7 @@ function drawCabPanel() { const t = plates.cab, c = t.image.getContext('2d'); c.
 function drawSwitch() { const t = plates.dusk, c = t.image.getContext('2d'), n = L.state.sky; c.fillStyle = '#b98d42'; c.fillRect(0, 0, 300, 460); c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = '600 44px ' + TYPE; c.fillStyle = '#2b221a'; SKIES.forEach((s, i) => c.fillText(s, 112, 94 + i * 136)); c.beginPath(); c.roundRect(24, 50, 72, 360, 36); c.fill(); c.fillStyle = ['#ffe9b8', '#e0803a', '#8fa6d8'][n]; c.beginPath(); c.arc(60, 94 + n * 136, 29, 0, 7); c.fill(); t.needsUpdate = true; }
 // the light panel on each floor: how bright it is inside, and what time it is outside
 const lightPanel = panel(900, 620), LIGHTS_AT = [[0, [4.35, .33, 1.52], 0], [1, [3.6, 7.93, 6.1], 0], [2, [3.6, 7.93, 10.98], 0]];
-function drawLights() { const p = lightPanel, q = L.state; p.clear(); p.text('Lights', 40, 84, { size: 54, weight: 900 }); SETTINGS.forEach((s, i) => p.button(s, 40 + i * 278, 116, 264, 140, () => setLights(s), { on: q.setting === s, size: 52 })); p.text('Outside', 40, 370, { size: 54, weight: 900 }); SKIES.forEach((s, i) => p.button(s, 40 + i * 278, 402, 264, 140, () => setSky(i), { on: q.sky === i, size: 48 })); p.done(); }
+function drawLights() { const p = lightPanel, q = L.state; p.clear(); p.text('Lights', 40, 84, { size: 54, weight: 900 }); SETTINGS.forEach((s, i) => p.button(s, 40 + i * 278, 116, 264, 140, () => setLights(s), { on: q.setting === s, size: 52 })); p.text('Outside', 40, 370, { size: 54, weight: 900 }); SKIES.forEach((s, i) => p.button(s, 40 + i * 278, 402, 264, 140, () => setSky(i), { on: q.sky === i, size: 48 })); if (renderer.xr.isPresenting && sharp.fps) p.text(`Picture size ${(sharp.made * sharp.now).toFixed(2)}, ${sharp.fps.toFixed()} of ${Math.round(sharp.want)} a second`, 860, 596, { size: 26, weight: 500, color: '#c4b5a2', align: 'right' }); p.done(); }   // the small line says how the headset is keeping up
 function drawDarts() {
   const t = canvasTexture(512, 512), c = t.image.getContext('2d'), P = Math.PI / 10; c.translate(256, 256); const seg = (i, r0, r1, col) => { c.fillStyle = col; c.beginPath(); c.arc(0, 0, r1, (i - .5) * P, (i + .5) * P); c.arc(0, 0, r0, (i + .5) * P, (i - .5) * P, true); c.fill(); };
   for (let i = 0; i < 20; i++) { const k = i % 2; seg(i, 20, 200, k ? '#e6dcc4' : '#1f1c1a'); seg(i, 112, 124, k ? '#1f6a43' : '#a3282a'); seg(i, 188, 200, k ? '#1f6a43' : '#a3282a'); }
@@ -512,13 +512,21 @@ function headset(dt) {
   if (!me.seat) { me.h = floorAt(me.x, me.y) ?? me.h; const y = base() + me.h; rig.position.y = me.inCab ? y : rig.position.y + (y - rig.position.y) * Math.min(1, dt * 12); }
 }
 
-// How sharp the picture is in the headset: a little sharper than it asks for. If it can't keep up, the far corners of your eye give way first, and the middle only ever a little.
-const sharp = { made: 1.15, now: 1, fov: .3, sum: 0, n: 0, good: 0, fps: 0 };
+// How sharp the picture is in the headset. It is always drawn evenly, never coarser toward the sides: that is what made edges look like steps. If the headset can't keep up, the whole picture gets a little smaller, but never under what the headset asks for.
+const MADE = 1.4, sharp = { made: MADE, least: 1 / MADE, now: 1, from: 0, stuck: 0, first: 0, sum: 0, n: 0, good: 0, fps: 0, want: 72 };
+function calm(s) {   // 72 pictures a second leaves the most time for each one
+  sharp.want = s.frameRate || 72; if (s.supportedFrameRates && [...s.supportedFrameRates].includes(72)) s.updateTargetFrameRate?.(72).then(() => { sharp.want = s.frameRate || 72; }).catch(() => {});
+}
 function keepUp(dt) {
-  const s = renderer.xr.getSession(), pose = renderer.xr.getFrame()?.getViewerPose?.(renderer.xr.getReferenceSpace()); if (sharp.now < 1 && pose) for (const v of pose.views) v.requestViewportScale?.(sharp.now);
-  if (dt > .09 || s.visibilityState !== 'visible') return; sharp.sum += dt; if (++sharp.n < 120) return; const want = s.frameRate || 72; sharp.fps = sharp.n / sharp.sum; sharp.sum = sharp.n = 0;
-  if (sharp.fps < want * .9) { sharp.good = 0; if (sharp.fov < .7) { sharp.fov = Math.min(.75, sharp.fov + .2); renderer.xr.setFoveation(sharp.fov); } else sharp.now = Math.max(.87, sharp.now - .05); }
-  else if (++sharp.good > 10 && sharp.now < 1) { sharp.now = Math.min(1, sharp.now + .03); sharp.good = 0; }
+  const s = renderer.xr.getSession(), pose = renderer.xr.getFrame()?.getViewerPose?.(renderer.xr.getReferenceSpace()); if (pose) for (const v of pose.views) v.requestViewportScale?.(sharp.now);
+  if (dt > .09 || s.visibilityState !== 'visible' || L.changing || seen.length) { sharp.sum = sharp.n = 0; return; } sharp.sum += dt; if (++sharp.n < 100) return; const was = sharp.fps, want = s.frameRate || sharp.want; sharp.want = want; sharp.fps = sharp.n / sharp.sum; sharp.sum = sharp.n = 0;
+  if (sharp.first < 1) { sharp.first++; return; }   // the first moments always stutter
+  if (sharp.fps < want * .92) {
+    sharp.good = 0; if (sharp.stuck < 0 || sharp.now <= sharp.least) { drawLights(); return; } if (!sharp.from) sharp.from = sharp.fps;
+    if (++sharp.stuck > 3 && sharp.fps < sharp.from * 1.04) { sharp.now = 1; sharp.stuck = -1; }   // a smaller picture is no quicker, so it may as well be sharp
+    else sharp.now = Math.max(sharp.least, sharp.now - .08);
+  } else { sharp.from = 0; if (sharp.stuck > 0) sharp.stuck = 0; if (++sharp.good > 12 && sharp.now < 1) { sharp.now = Math.min(1, sharp.now + .03); sharp.good = 0; } }
+  if (was.toFixed() !== sharp.fps.toFixed()) drawLights();
 }
 async function headsetButton() {
   const can = async k => { try { return !!await navigator.xr?.isSessionSupported(k); } catch { return false; } };
@@ -528,8 +536,8 @@ async function headsetButton() {
 async function enter(atDesk) {   // atDesk: a mixed reality visit in your chair, with the window in the desk onto your real one
   try {
     const s = await navigator.xr.requestSession(atDesk ? 'immersive-ar' : 'immersive-vr', { optionalFeatures: atDesk ? ['local-floor', 'hand-tracking'] : ['local-floor', 'bounded-floor', 'hand-tracking'] }); if (scope) lookThrough(false); audio(); $('start').hidden = true;
-    const spot = { ...me }; me.path = null; me.seat = null; Object.assign(sharp, { now: 1, fov: .3, sum: 0, n: 0, good: 0 }); renderer.xr.setFramebufferScaleFactor(sharp.made); if (atDesk) { me.l = 2; me.inCab = false; surroundings(); realDesk.begin(); $('atdesk').hidden = true; }
-    await renderer.xr.setSession(s); renderer.xr.setFoveation(sharp.fov); let n = 0; const land = () => { n = 0; arrive = () => { if (++n > 3) { arrive = null; if (atDesk) { placeSeat(deskSeat()); realDesk.settled(); ui(); } else place(spot.x, spot.y, spot.yaw); mac.draw(); } }; }; land();
+    const spot = { ...me }; me.path = null; me.seat = null; Object.assign(sharp, { now: 1, from: 0, stuck: 0, first: 0, sum: 0, n: 0, good: 0, fps: 0 }); L.finish(); while (seen.length) runMirrors(); renderer.xr.setFramebufferScaleFactor(sharp.made); renderer.xr.setFoveation(0); if (atDesk) { me.l = 2; me.inCab = false; surroundings(); realDesk.begin(); $('atdesk').hidden = true; }
+    await renderer.xr.setSession(s); renderer.xr.setFoveation(0); calm(s); let n = 0; const land = () => { n = 0; arrive = () => { if (++n > 3) { arrive = null; if (atDesk) { placeSeat(deskSeat()); realDesk.settled(); ui(); } else place(spot.x, spot.y, spot.yaw); mac.draw(); } }; }; land();
     if (atDesk) renderer.xr.getReferenceSpace()?.addEventListener?.('reset', () => { if (me.seat === deskSeat()) land(); });   // you held the Meta button to face forward again
     s.addEventListener('end', () => { arrive = null; realDesk.end(); for (const h of hands) { h.arc = h.found = null; h.typing = false; h.line.visible = h.dot.visible = false; } dots.visible = false; mark(false); showTip(null); washOver(null); rig.rotation.set(0, 0, 0); const p = nearestFloor(me.x, me.y, 3) || ARRIVE[me.l].at; [me.x, me.y] = p; me.seat = null; me.pitch = 0; setH(); ui(); mac.draw(); });
   } catch (e) { if (atDesk) $('atdesk').hidden = false; else { $('vr').textContent = 'VR is blocked on this page'; $('vr').disabled = true; } console.warn(e); }
