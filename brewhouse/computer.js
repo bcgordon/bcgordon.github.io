@@ -16,13 +16,14 @@ export function computer({ changed = () => {} } = {}) {
     }
     for (const s of screens) s.show(); changed();
   }
-  // One screen it is on. mesh: what is there without a Mac. bar: where its row of buttons goes. more: buttons of its own for when there is no Mac
-  function screen(mesh, bar, more = [], big) {
+  // One screen it is on. mesh: what is there without a Mac. bar: where its row of buttons goes. more: buttons of its own for when there is no Mac. extra: more that are always there
+  function screen(mesh, bar, more = [], big, extra = () => []) {
     const { width: w, height: h } = mesh.geometry.parameters, own = mesh.material, asks = new THREE.MeshBasicMaterial({ map: ask_.map, toneMapped: false }), dark = new THREE.MeshBasicMaterial({ color: '#0b0a09' }), pic = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), glass);
     pic.position.z = .003; pic.visible = false; mesh.add(pic); const { width: bw, height: bh } = bar.geometry.parameters, H = 110, W = Math.round(H * bw / bh), ui = panel(W, H); bar.material = new THREE.MeshBasicMaterial({ map: ui.map, toneMapped: false }); bar.userData = { rows: ui.rows, size: [bw, bh] };
     const me = { mesh, bar, pic, show() {
       const live = status === 'live' && !hidden; pic.visible = live; mesh.material = live ? dark : status === 'asking' ? asks : own; const a = video.videoWidth / video.videoHeight || 1.6, s = Math.min(w / a, h); pic.scale.set(s * a, s, 1);
       const row = status === 'live' ? [[hidden ? 'Show my Mac' : more.length ? 'Show the slides' : 'Hide my Mac', () => { hidden = !hidden; draw(); }], ...(hidden && more.length ? more : big ? [[big.on() ? 'Smaller' : 'Bigger', big.press]] : []), ['Disconnect', putAway]] : status === 'asking' ? [['Not now', putAway], ['New code', () => { saved.set(''); code = ''; ask(); }]] : [...more, [note || 'Connect my Mac', ask]];
+      row.splice(row.length - (status === 'live' ? 1 : 0), 0, ...extra());
       ui.clear('#2b221a'); const size = 50; ui.g.font = `700 ${size}px "Public Sans", sans-serif`; const wide = row.map(([t]) => ui.g.measureText(t).width + 70), k = Math.min(1, (W - 20) / (wide.reduce((n, x) => n + x + 12, -12))); let x = (W - wide.reduce((n, q) => n + q * k + 12 * k, -12 * k)) / 2;
       row.forEach(([t, go], i) => { ui.button(t, x, 10, wide[i] * k, H - 20, go, { size: size * k, max: 1e4 }); x += (wide[i] + 12) * k; }); ui.done();
     } };
