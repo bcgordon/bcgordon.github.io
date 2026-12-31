@@ -29,7 +29,7 @@ async function offer() {
       await mine.setRemoteDescription({ type: 'answer', sdp }); await line.prove(mine, via); if (pc !== mine) return; clearTimeout(timer); was = true;
       via.addEventListener('message', (e) => { if (e.data === 'bye' && pc === mine) stop('Put away in the headset.'); });
       await tr.sender.replaceTrack(track); const p = tr.sender.getParameters(); if (p.encodings?.[0]) { p.encodings[0].maxBitrate = 12e6; p.degradationPreference = 'maintain-resolution'; tr.sender.setParameters(p).catch(() => {}); }
-      saved.set(code); help(false); note({ Result: 'connected' }); say('This screen is in the Brew House. Leave this tab open.');
+      saved.set(code); help(false); note({ Result: 'connected' }); say('This screen is in Own Your Media HQ. Leave this tab open.');
     } catch { lost(); }
   };
   await mine.setLocalDescription(); await gathered(mine); if (pc !== mine) return; note({ 'This Mac offers': routes(mine.localDescription.sdp) }); line.send(mine.localDescription, mine.name); timer = setTimeout(offer, 6000);

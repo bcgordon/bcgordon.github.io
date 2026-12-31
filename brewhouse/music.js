@@ -1,7 +1,7 @@
 import { panel, picture, square, clock, INK } from './panel.js';
 import { plex, onPlex, signIn, cancel, wake, get, page, art, hasArt, songUrl } from './plex.js';
 
-// myStereo in the Brew House, from BC's Runaway Anchor VR (src/music.js): one player, on the screen over the juke box and on the one by the record player. It plays the house tunes, or your own Plex music once you have signed in.
+// myStereo in Own Your Media HQ, from BC's Runaway Anchor VR (src/music.js): one player, on the screen over the juke box and on the one by the record player. It plays the house tunes, or your own Plex music once you have signed in.
 const TUNES = [['Low Tide', 'low-tide'], ['Lamplight', 'lamplight'], ['Last Boat', 'last-boat']].map(([title, f]) => ({ house: true, title, by: 'House tune', ratingKey: `house-${title}`, url: `tunes/${f}.mp3` }));
 const outlet = (el) => { let was = -1; return { level(v) { v = Math.max(0, Math.min(1, v)); if (Math.abs(v - was) < .008 && v !== 0) return; was = v; el.volume = v; el.muted = !v; } }; };
 export function music(screen, { say, hushVideo, ask }) { // ask: for when the music is a friend's
@@ -105,7 +105,12 @@ export function music(screen, { say, hushVideo, ask }) { // ask: for when the mu
     drawPlayer(); ui.done();
   }
   pickTab(0); level(); 
-  const me = { get waiting() { return waiting; }, el, toggle, step, typed, draw, deaf() { listening = false; }, quiet() { if (waiting) halt(); else if (!el.paused) el.pause(); }, get song() { return song(); }, get playing() { return playing(); }, get home() { return home; }, ritual: null, tunes: TUNES, playAlbum(m, rec) { place = 'office'; return playAlbum(m, rec); }, playHouse(m, rec) { place = 'office'; playHouse(m, rec); }, get along() { const d = el.duration; return queue.length ? (at + (d > 0 ? time() / d : 0)) / queue.length : 0; },
+  const me = { get waiting() { return waiting; }, el, toggle, step, typed, draw, deaf() { listening = false; }, get state() { const m = own(); if (theirs || waiting) return undefined; return m ? { title: m.house ? m.title : '', on: playing(), home, t: m.house ? Math.round(el.currentTime * 10) / 10 : 0 } : { title: '', on: false, home: 'tap', t: 0 }; }, // what the others here should hear: the house tunes only. Music from your own Plex stays with you
+    follow(v) { // someone else here has started, stopped or changed a house tune
+      const k = TUNES.findIndex((m) => m.title === v?.title); if (k < 0) { if (own()?.house && !el.paused) el.pause(); return; } const h = v.home === 'office' ? 'office' : 'tap', t = Math.max(0, +v.t || 0), same = own() === TUNES[k];
+      turns++; waiting = false; if (!same) { queue = [...TUNES.slice(k), ...TUNES.slice(0, k)]; at = 0; missed = 0; from = null; converted = false; note = ''; el.crossOrigin = 'anonymous'; el.src = TUNES[k].url; } home = h; level();
+      if (Math.abs(el.currentTime - t) > 1.5) el.currentTime = t; if (v.on) el.play().catch(refused); else el.pause(); draw(); },
+    quiet() { if (waiting) halt(); else if (!el.paused) el.pause(); }, get song() { return song(); }, get playing() { return playing(); }, get home() { return home; }, ritual: null, tunes: TUNES, playAlbum(m, rec) { place = 'office'; return playAlbum(m, rec); }, playHouse(m, rec) { place = 'office'; playHouse(m, rec); }, get along() { const d = el.duration; return queue.length ? (at + (d > 0 ? time() / d : 0)) / queue.length : 0; },
     coverOf(m) { const t = m && !m.house && (m.parentThumb || cover(m)); return t && hasArt(t) ? art(t, 400, 400) : null; },
     hear(levels) { ears = levels; level(); }, move(to) { if (place === to) return; place = to; listening = false; if (to) wake(); }, playAt(to) { place = to; toggle(); }, // hear: how loud each of the two players is where you stand
     attach(m, size) { m.material.map = ui.map; m.material.needsUpdate = true; Object.assign(m.userData, { rows: ui.rows, size }); } }; return me;

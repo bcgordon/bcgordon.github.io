@@ -1,4 +1,4 @@
-// From BC's Runaway Anchor VR. How the screens in the Brew House and a Mac find each other. Both know a short code; everything else comes from it.
+// From BC's Runaway Anchor VR. How the screens in Own Your Media HQ and a Mac find each other. Both know a short code; everything else comes from it.
 // To start, the two swap one offer and one answer. A free public service, PeerJS, passes those along, in its own standard form:
 // its server hangs up on anything else. It can read them (how to reach each side, not the code), so once connected the two
 // prove to each other that they know the code, over their own encrypted connection. Nothing private is sent before that.

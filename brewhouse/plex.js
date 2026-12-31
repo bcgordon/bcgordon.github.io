@@ -6,7 +6,7 @@ let kept = load(); const keep = () => { try { localStorage.setItem(KEY, JSON.str
 kept.id ||= crypto.randomUUID?.() || `anchor-${Date.now()}${Math.random().toString(36).slice(2)}`;
 
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null)).toString();
-const me = (platform = 'Chrome') => ({ 'X-Plex-Client-Identifier': kept.id, 'X-Plex-Product': 'The Brew House', 'X-Plex-Version': '1.0', 'X-Plex-Platform': platform, 'X-Plex-Device-Name': 'The Brew House' });
+const me = (platform = 'Chrome') => ({ 'X-Plex-Client-Identifier': kept.id, 'X-Plex-Product': 'Own Your Media HQ', 'X-Plex-Version': '1.0', 'X-Plex-Platform': platform, 'X-Plex-Device-Name': 'Own Your Media HQ' });
 async function req(url, { method = 'GET', timeout = 15000 } = {}) {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), timeout);
   try { const r = await fetch(url, { method, headers: { Accept: 'application/json' }, signal: stop.signal }); if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status }); const s = await r.text(); return s ? JSON.parse(s) : {}; } finally { clearTimeout(t); }
