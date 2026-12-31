@@ -18,7 +18,7 @@ export function together(h) {
   let room = null, busy = false, code = '', note = '', dial = null, micNote = '', trouble = '', mates = new Map(), last = {}, local = {}, sent = 0, checked = 0, cabWish = null, empty = 0, landed = false, away = null; const sound = voices();
   const ui = panel(900, 620), link = () => `${location.origin}${location.pathname.replace(/index\.html$/, '')}#with=${code}`;
   // how you look: kept in this browser, and told to the others as you change it
-  let looking = false; const you = customizer({ avatars, renderer: h.renderer, look: known(myLook.get()) || known(memory('runaway-anchor-look').get()), changed: l => { myLook.set(l); room?.set({ look: l }); } }), look = () => you.look; if (myLook.get() !== you.look) myLook.set(you.look);
+  let looking = false; const you = customizer({ avatars, renderer: h.renderer, look: known(myLook.get()) || known(memory('meadows-look').get()), changed: l => { myLook.set(l); room?.set({ look: l }); } }), look = () => you.look; if (myLook.get() !== you.look) myLook.set(you.look);
   you.onChange(() => { if (looking) draw(); portrait(); });
   const own = () => { let c = mine.get(); if (!whole(c)) { c = newCode(); mine.set(c); } return c; };
 
@@ -45,7 +45,7 @@ export function together(h) {
     if (lost() && !empty) empty = setTimeout(() => { empty = 0; const by = lost(); if (by) room.put('screen', { kind: 'board', n: 0, at: 0, gone: by }); }, 4000);
     draw(); h.ui();
   }
-  async function dress(m, lk) { m.look = lk; let b; try { b = await person(lk, null); } catch (e) { console.warn(e); return; } if (mates.get(m.id) !== m || m.look !== lk) { b.dispose(); return; } m.body?.dispose(); m.body = b; b.group.visible = false; h.scene.add(b.group); }
+  async function dress(m, lk) { m.look = lk; let b; try { b = await person(lk, h.light(h.me.l)); } catch (e) { console.warn(e); return; } if (mates.get(m.id) !== m || m.look !== lk) { b.dispose(); return; } m.body?.dispose(); m.body = b; m.light = undefined; b.group.visible = false; h.scene.add(b.group); }
   function tag(m) {
     if (!m.tag) { const c = document.createElement('canvas'); c.width = 512; c.height = 96; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; m.tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false })); m.tag.scale.set(.48, .09, 1); m.tag.renderOrder = 9; m.tag.visible = false; h.scene.add(m.tag); }
     const t = m.tag.material.map, c = t.image.getContext('2d'); c.clearRect(0, 0, 512, 96); c.font = '700 46px "Public Sans", sans-serif'; const s = m.name + (m.muted ? '  \u00b7 muted' : ''), w = Math.min(500, c.measureText(s).width + 48); c.fillStyle = 'rgba(35,26,20,.82)'; c.beginPath(); c.roundRect(256 - w / 2, 10, w, 76, 38); c.fill(); c.fillStyle = m.muted ? '#c4b5a2' : '#f4e9d8'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(s, 256, 50, 456); t.needsUpdate = true;
@@ -88,7 +88,7 @@ export function together(h) {
     pics.forEach((p, i) => { p.g.visible = !!video.srcObject && h.me.l === i + 1; });   // only where you can see it: every new frame costs the headset something
     if (away) { video.muted = false; video.volume = h.nearScreen() ? .9 : .08; } else video.muted = true;
     const heads = new Map(); for (const m of mates.values()) {
-      const on = m.pose && now - m.heard < 15000, p = on && place(m); if (m.body) { m.body.group.visible = !!on; if (on) m.body.follow(p, dt, { tone: h.tone(p.h[1]), loud: m.muted ? 0 : sound.loud(m.id, link_(m.id)), asleep: now - m.heard > 4000 }); }
+      const on = m.pose && now - m.heard < 15000, p = on && place(m); if (m.body) { m.body.group.visible = !!on; if (on) { const e = h.light(h.level(p.f)); if (m.light !== e) { m.light = e; m.body.env(e); } } if (on) m.body.follow(p, dt, { tone: h.tone(p.h[1]), loud: m.muted ? 0 : sound.loud(m.id, link_(m.id)), asleep: now - m.heard > 4000 }); }
       if (m.tag) { m.tag.visible = !!on; if (on) { const at = m.body ? m.body.head.position : V.fromArray(p.h); m.tag.position.set(at.x, at.y + .3, at.z); const d = Math.max(1, m.tag.position.distanceTo(ears.p) / 3.2); m.tag.scale.set(.48 * d, .09 * d, 1); } }
       if (p) heads.set(m.id, { x: p.h[0], y: p.h[1], z: p.h[2] });
     }
@@ -133,5 +133,5 @@ export function together(h) {
     $('copy').onclick = async () => { try { await navigator.clipboard.writeText(link()); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = link(); } setTimeout(() => { $('copy').textContent = 'Copy the invite link'; }, 4000); };
     return whole(at) ? open : null;
   }
-  draw(); return { ui, hears: id => sound.has(id), draw, join, leave, talk, share, tick, acted, called, near, wire, mates, get on() { return !!room; }, get room() { return room; }, get code() { return code; }, get note() { return note; }, get film() { return away; }, look, you, choose };
+  draw(); return { ui, hears: id => sound.has(id), draw, join, leave, talk, share, tick, bodies: () => [...mates.values()].flatMap(m => m.body ? [m.body.group] : []), acted, called, near, wire, mates, get on() { return !!room; }, get room() { return room; }, get code() { return code; }, get note() { return note; }, get film() { return away; }, look, you, choose };
 }
