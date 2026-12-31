@@ -10,6 +10,7 @@ import { panel } from './panel.js';
 import { vinyl } from './vinyl.js';
 import { signs, withoutOldName } from './signs.js';
 import { together } from './together.js';
+import { measure } from './people/avatars.js';
 
 const $ = id => document.getElementById(id);
 const EYE = 1.65, SIT_EYE = 1.2, WALK = 2.4, RUN = 4.8, LEVEL = [0, 4.6, 9.2], SHAFT = { x: 0, y: -1.6 };
@@ -151,12 +152,13 @@ const scopeLoad = () => scopePics ||= Promise.all(['day', 'dusk', 'night'].map(s
 // what shiny things reflect: the building itself, captured once per floor and time of day
 const CAPTURE = [[-1.2, -6.2, 1.7], [0, 3.6, 6.4], [-.5, 3.4, 11.0]];
 const ROOM = [[-10.2, 8.2, 0, 4.5], [-10.2, 8.2, 4.6, 9.1], [-10.2, 8.2, 9.2, 13.4]];   // half the width and depth, floor and ceiling
+const falls = [null, null, null];   // the light the people on each floor stand in (people/crystal/light.js)
 let eyes = null, spare = null, seen = [];   // seen: which floors' reflections still show an older light, with the side of the box that is next
 function mirrorSide(l, side) {   // one side of a floor's reflection box
   if (!eyes) { eyes = new THREE.CubeCamera(.1, 400, null); eyes.coordinateSystem = renderer.coordinateSystem; eyes.updateCoordinateSystem(); scene.add(eyes); }
   spare ||= mirrorBox(); eyes.position.copy(v3(...CAPTURE[l])); eyes.updateMatrixWorld(true); const was = { m: me.l, cab: G.CAB.visible, xr: renderer.xr.enabled, t: renderer.getRenderTarget(), ph: photos.map(m => m.visible), hide: [marker, dots, tip, wash].map(o => o.visible), env: LU.env.value };
-  for (const o of [marker, dots, tip, wash]) o.visible = false; showFor(l); room(l); renderer.xr.enabled = false; spare.texture.generateMipmaps = side === 5; renderer.setRenderTarget(spare, side); renderer.render(scene, eyes.children[side]); renderer.setRenderTarget(was.t); renderer.xr.enabled = was.xr;
-  photos.forEach((m, i) => { m.visible = was.ph[i]; }); [marker, dots, tip, wash].forEach((o, i) => { o.visible = was.hide[i]; }); if (side === 5) { const old = envs[l]; envs[l] = spare; spare = old; } LU.env.value = was.env; surroundings();
+  const folk = (crew?.bodies() || []).filter(b => b.visible); for (const b of folk) b.visible = false; for (const o of [marker, dots, tip, wash]) o.visible = false; showFor(l); room(l); renderer.xr.enabled = false; spare.texture.generateMipmaps = side === 5; renderer.setRenderTarget(spare, side); renderer.render(scene, eyes.children[side]); renderer.setRenderTarget(was.t); renderer.xr.enabled = was.xr;
+  for (const b of folk) b.visible = true; photos.forEach((m, i) => { m.visible = was.ph[i]; }); [marker, dots, tip, wash].forEach((o, i) => { o.visible = was.hide[i]; }); if (side === 5) { const old = envs[l]; envs[l] = spare; spare = old; const [w, d, a, b] = ROOM[l]; measure(renderer, envs[l].texture, { min: [-w, a, -d], max: [w, b, d], eye: v3(...CAPTURE[l]).toArray(), expose: 1.5 }).then(q => { falls[l] = q; }, console.warn); } LU.env.value = was.env; surroundings();
 }
 const mirrorBox = () => new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
 const mirrors = () => { seen = [me.l, ...[0, 1, 2].filter(l => l !== me.l)].map(l => ({ l, side: 0 })); };   // take them all again, the floor you are on first
@@ -286,7 +288,7 @@ function working() {
     eyes: v => camera.getWorldPosition(v), floor: () => base() + me.h,
     chime(here) { if (!audio()) return; const t = AC.currentTime; for (const [k, f] of (here ? [523, 784] : [784, 523]).entries()) tone(f, t + k * .16, .9, .07, 'sine', out, .01); },
     aside(list) { if (me.seat || me.inCab) return; for (const [x, y] of list) { const f = floorAt(x, y); if (f === null) continue; if (renderer.xr.isPresenting) place(x, y); else { me.path = null; me.x = x; me.y = y; setH(); } return; } },
-    sendCab: l => sendCab(l, true), tone: () => tones.setRGB(1, .95, .88).multiplyScalar(crewTone()),
+    sendCab: l => sendCab(l, true), light: l => falls[l], level: y => y > LEVEL[2] - .8 ? 2 : y > LEVEL[1] - .8 ? 1 : 0, tone: () => tones.setRGB(1, .95, .88).multiplyScalar(crewTone()),
     acts: Object.fromEntries(['coffee', 'deskbell', 'whistle', 'bell', 'tap', 'tap1'].map(k => [k, () => ACT[k]()])),
     states: {
       setting: { get: () => L.state.setting, set: v => { if (SETTINGS.includes(v)) { L.set({ setting: v }, still); drawLights(); ui(); mirrors(); } } },
@@ -615,5 +617,5 @@ try {
   city(); screens(); asked = crew.wire(); elevatorDoors(); extras(); setupHands(); headsetButton(); $('msg').textContent = 'Polishing the copper'; await wait(30);
   LU.sun.value.copy(SUN); L.onChange(n => { U.dusk.value = n.dusk; U.dark.value = n.dark; artLevel(n); D3.signs.light(n); }); L.begin(); for (let k = 0; k < 2; k++) { mirrors(); while (seen.length) runMirrors(); } surroundings();
   renderer.setAnimationLoop(frame); $('bar').hidden = true; $('go').hidden = false; $('msg').textContent = 'Three floors in an old brewery, with a glass elevator through the copper vats and Minneapolis across the river.'; $('go').focus();
-  window.house = { me, cab, book, fire, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, cabRun: d => runCab(d), signs_: signLoad, surroundings, L, LU, setSky, setLights, mirrors, settle() { L.finish(); while (seen.length) runMirrors(); }, act, hotAt, cabButton, board, mac, stereo, panels, panelAt, crew, hands, sharp, realDesk, deskSeat, keys_, D3 };   // handy in the console and for tests
+  window.house = { me, cab, book, fire, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, cabRun: d => runCab(d), signs_: signLoad, surroundings, L, LU, setSky, setLights, mirrors, settle() { L.finish(); while (seen.length) runMirrors(); }, act, hotAt, cabButton, board, mac, stereo, panels, panelAt, crew, falls, hands, sharp, realDesk, deskSeat, keys_, D3 };   // handy in the console and for tests
 } catch (e) { console.error(e); $('bar').hidden = true; $('msg').textContent = 'Own Your Media HQ did not load. Reload the page to try again. (' + e.message + ')'; }

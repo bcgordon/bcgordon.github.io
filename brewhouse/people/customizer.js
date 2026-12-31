@@ -8,9 +8,10 @@
 //   me.look  me.set(look)  me.pick(row, value)  me.step(row, by)  me.shuffle()  me.picture  me.onChange(f)
 //
 // avatars: {
-//   ROWS: [{ key, name, page, of: [[value, name, color?], ...] }],   PAGES: ['Head', ...] (optional),
+//   ROWS: [{ key, name, page, of: [[value, name, color?], ...] }],   PAGES: ['Head', ...] (optional),      of can be a function of the other choices; a row with nothing to choose is not shown
 //   parse(look) -> { key: value } or null,   write({ key: value }) -> look,   known(look) -> look, or '' if this set can't draw it,
 //   person(look, env) -> a promise of { group, follow(pose, dt, how), dispose() },
+//   change(parts, key, value) -> parts, and anybody() -> parts (both optional: for choices that depend on each other),
 //   START: { key: value } (optional: what a look begins from; otherwise anybody),   frame: { from, to, fov, turn } (optional: where the picture is taken from)
 // }
 // A saved look from another set of avatars is not `known`, so it is quietly replaced by START or anybody.
@@ -21,17 +22,17 @@ const hex = c => typeof c === 'number' ? `#${c.toString(16).padStart(6, '0')}` :
 let cards = 0;
 
 export function customizer({ avatars: A, renderer, look = '', changed = () => {}, theme = {} }) {
-  const C = { ...COLORS, ...theme }, picture = Object.assign(document.createElement('canvas'), { width: W, height: H }), listeners = new Set(), F = { from: [0, 1.46, -2.05], to: [0, 1.36, 0], fov: 26, turn: -.32, ...A.frame };
+  const C = { ...COLORS, ...theme }, picture = Object.assign(document.createElement('canvas'), { width: W, height: H }), listeners = new Set(), F = { from: [0, 1.46, -2.05], to: [0, 1.36, 0], fov: 26, turn: -.32, ...(A.frame || {}) };
   const pages = A.PAGES && A.ROWS.every(r => r.page < A.PAGES.length) ? A.PAGES.map((name, i) => ({ name, rows: A.ROWS.filter(r => r.page === i) })).flatMap(p => p.rows.length <= PER ? [p] : [...Array(Math.ceil(p.rows.length / PER))].map((_, i) => ({ name: `${p.name} ${i + 1}`, rows: p.rows.slice(i * PER, i * PER + PER) }))) : [...Array(Math.ceil(A.ROWS.length / PER))].map((_, i) => ({ name: `${i + 1}`, rows: A.ROWS.slice(i * PER, i * PER + PER) }));
   // Anybody. A row that starts with None is None most of the time.
-  const anybody = () => Object.fromEntries(A.ROWS.map(r => [r.key, one(r.of[0][0] === 'none' ? [...Array(r.of.length * 2).fill(r.of[0]), ...r.of] : r.of)]));
+  const of = (r, P) => typeof r.of === 'function' ? r.of(P) : r.of, anybody = () => { if (A.anybody) return A.anybody(); const P = {}; for (const r of A.ROWS) { const l = of(r, P); if (l.length) P[r.key] = one(l[0][0] === 'none' ? [...Array(l.length * 2).fill(l[0]), ...l] : l); } return P; };
   const fresh = () => A.write(A.START || anybody());
   let now = A.known(look) || A.write(anybody()), page = 0, shot = '', busy = false, waiting = 0;
   const parts = () => A.parse(now) || { ...(A.START || anybody()) }, tell = () => { for (const f of listeners) f(now); };
   function set(to, quiet) { const k = A.known(to) || fresh(); if (k === now) return; now = k; tell(); clearTimeout(waiting); waiting = setTimeout(snap, 120); if (!quiet) changed(now); }
   const me = {
-    picture, pages, get look() { return now; }, get parts() { return parts(); }, set: l => set(l, true), pick: (key, value) => set(A.write({ ...parts(), [key]: value })),
-    step(key, by) { const { of } = A.ROWS.find(r => r.key === key), i = of.findIndex(([v]) => v === parts()[key]); me.pick(key, of[(i + by + of.length) % of.length][0]); },
+    picture, pages, get look() { return now; }, get parts() { return parts(); }, set: l => set(l, true), pick: (key, value) => set(A.write(A.change ? A.change(parts(), key, value) : { ...parts(), [key]: value })),
+    step(key, by) { const P = parts(), l = of(A.ROWS.find(r => r.key === key), P), i = l.findIndex(([v]) => v === P[key]); if (l.length) me.pick(key, l[(i + by + l.length) % l.length][0]); },
     shuffle: () => set(A.write(anybody())), turn(i) { page = i; tell(); }, onChange(f) { listeners.add(f); return () => listeners.delete(f); }, snap, card, screen, paint,
   };
 
@@ -42,7 +43,7 @@ export function customizer({ avatars: A, renderer, look = '', changed = () => {}
   }
   function draw(you) {
     const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(F.fov, W / H, .1, 10), to = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }), was = renderer.getRenderTarget(), xr = renderer.xr.enabled; scene.background = new THREE.Color(C.behind);
-    you.follow({ h: [0, 1.6, 0, 0, 0, 0, 1], f: 0 }, .01, {}); you.group.rotation.y = F.turn; you.group.visible = true; scene.add(you.group); cam.position.set(...F.from); cam.lookAt(...F.to);
+    you.follow({ h: [0, 1.6, 0, 0, 0, 0, 1], f: 0 }, .01, {}); you.group.rotation.y = F.turn; you.group.visible = true; scene.add(you.group); you.group.updateMatrixWorld(true); cam.position.set(...F.from); cam.lookAt(...F.to);
     const px = new Uint16Array(W * H * 4); renderer.xr.enabled = false; try { renderer.setRenderTarget(to); renderer.render(scene, cam); renderer.readRenderTargetPixels(to, 0, 0, W, H, px); } finally { renderer.setRenderTarget(was); renderer.xr.enabled = xr; to.dispose(); }
     const g = picture.getContext('2d'), out = g.createImageData(W, H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const a = (y * W + x) * 4, b = ((H - 1 - y) * W + x) * 4; for (let k = 0; k < 3; k++) { const v = Math.min(1, Math.max(0, THREE.DataUtils.fromHalfFloat(px[b + k]))); out.data[a + k] = 255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055); } out.data[a + 3] = 255; } g.putImageData(out, 0, 0);
   }
@@ -56,8 +57,8 @@ export function customizer({ avatars: A, renderer, look = '', changed = () => {}
     box(28, 28, 288, 360, C.behind); g.save(); g.beginPath(); g.roundRect(28, 28, 288, 360, 14); g.clip(); g.drawImage(picture, 28, 28, 288, 360); g.restore();
     button('Surprise me', 28, 404, 288, 86, me.shuffle, false, 38); if (done) button('Done', 28, 506, 288, 86, done, true, 42);
     const gap = 12, bw = (532 - gap * (pages.length - 1)) / pages.length; if (pages.length > 1) pages.forEach((p, i) => button(p.name, 340 + i * (bw + gap), 28, bw, 68, () => me.turn(i), i === page, 34));
-    pages[page].rows.forEach((r, i) => {
-      const y = (pages.length > 1 ? 110 : 28) + i * 98, [, name, color] = r.of.find(([v]) => v === P[r.key]) || r.of[0]; box(340, y, 532, 88, C.deep); button('\u2039', 340, y, 96, 88, () => me.step(r.key, -1), false, 62); button('\u203a', 776, y, 96, 88, () => me.step(r.key, 1), false, 62);
+    pages[page].rows.filter(r => of(r, P).length).forEach((r, i) => {
+      const y = (pages.length > 1 ? 110 : 28) + i * 98, l = of(r, P), [, name, color] = l.find(([v]) => v === P[r.key]) || l[0]; box(340, y, 532, 88, C.deep); button('\u2039', 340, y, 96, 88, () => me.step(r.key, -1), false, 62); button('\u203a', 776, y, 96, 88, () => me.step(r.key, 1), false, 62);
       text(r.name, 606, y + 32, 25, { weight: 500, color: C.soft, align: 'center', max: 320 }); if (color === undefined) text(name, 606, y + 72, 36, { align: 'center', max: 320 }); else { box(466, y + 44, 280, 32, C.text, 9); box(469, y + 47, 274, 26, hex(color), 7); }
     });
     g.restore();
@@ -74,11 +75,14 @@ export function customizer({ avatars: A, renderer, look = '', changed = () => {}
     at.classList.add('look-card'); for (const [k, v] of Object.entries(C)) at.style.setProperty(`--look-${k}`, v);
     const mirror = make('canvas', { width: W, height: H }), g = mirror.getContext('2d'); mirror.setAttribute('role', 'img'); mirror.setAttribute('aria-label', 'How you look');
     const again = make('button', { type: 'button', textContent: 'Surprise me', onclick: me.shuffle }), end = done && make('button', { type: 'button', className: 'look-done', textContent: 'Done', onclick: done });
-    at.replaceChildren(make('div', { className: 'look-top' }, mirror, make('div', {}, ...(end ? [end] : []), again)), make('div', { className: 'look-rows' }, ...A.ROWS.map(r => make('fieldset', {}, make('legend', { textContent: r.name }), make('div', {}, ...r.of.map(([v, name, color]) => {
-      const input = make('input', { type: 'radio', name: `${id}-${r.key}`, value: v }), shown = make('span', { textContent: color === undefined ? name : '' }); if (color !== undefined) { input.setAttribute('aria-label', name); shown.className = 'look-swatch'; shown.title = name; shown.style.setProperty('--c', hex(color)); }
-      input.addEventListener('change', () => me.pick(r.key, v)); inputs.push([input, r.key]); return make('label', {}, input, shown);
-    }))))));
-    const show = () => { const P = parts(); for (const [i, k] of inputs) i.checked = P[k] === i.value; g.drawImage(picture, 0, 0); }, stop = me.onChange(show); show(); snap(); return { show, remove() { stop(); at.replaceChildren(); } };
+    const list = make('div', { className: 'look-rows' }), kinds = P => JSON.stringify(A.ROWS.map(r => of(r, P).map(([v]) => v))); let made = ''; at.replaceChildren(make('div', { className: 'look-top' }, mirror, make('div', {}, ...(end ? [end] : []), again)), list);
+    function rows(P) {   // again when what can be chosen has changed
+      const held = list.contains(document.activeElement) && document.activeElement; made = kinds(P); inputs.length = 0; list.replaceChildren(...A.ROWS.filter(r => of(r, P).length).map(r => make('fieldset', {}, make('legend', { textContent: r.name }), make('div', {}, ...of(r, P).map(([v, name, color]) => {
+        const input = make('input', { type: 'radio', name: `${id}-${r.key}`, value: v }), shown = make('span', { textContent: color === undefined ? name : '' }); if (color !== undefined) { input.setAttribute('aria-label', name); shown.className = 'look-swatch'; shown.title = name; shown.style.setProperty('--c', hex(color)); }
+        input.addEventListener('change', () => me.pick(r.key, v)); inputs.push([input, r.key]); return make('label', {}, input, shown);
+      }))))); if (held) inputs.find(([i]) => i.name === held.name && i.value === held.value)?.[0].focus({ preventScroll: true });
+    }
+    const show = () => { const P = parts(); if (made !== kinds(P)) rows(P); for (const [i, k] of inputs) i.checked = P[k] === i.value; g.drawImage(picture, 0, 0); }, stop = me.onChange(show); show(); snap(); return { show, remove() { stop(); at.replaceChildren(); } };
   }
   return me;
 }
