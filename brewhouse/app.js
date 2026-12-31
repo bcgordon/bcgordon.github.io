@@ -9,6 +9,7 @@ import { music as player } from './music.js';
 import { panel } from './panel.js';
 import { vinyl } from './vinyl.js';
 import { signs, withoutOldName } from './signs.js';
+import { lift as standing } from './lift.js';
 import { together } from './together.js';
 import { measure } from './people/avatars.js';
 
@@ -101,6 +102,25 @@ async function build() {
     const at = L.lamps.filter(q => q.fix === fix), b = new THREE.Box3().setFromPoints(at.map(q => v3(q.x, q.y, q.h))), hang = at[0].g === 1; b.expandByVector(new THREE.Vector3(.2, hang ? .24 : .16, .2)); hots.push({ id: 'lamp', lamp: fix, l: at[0].l, box: b });
   }
   grid = H.grid; const n = grid.nx * grid.ny; for (const s in grid.sets) grid.sets[s] = grid.sets[s].map(at => new Uint8Array(buf, at, n));
+  office();
+}
+
+// ---------- the desk on the third floor goes up and down (lift.js). At it you either sit in its chair or, when it is up, stand at the same place.
+let riser = null, humming = null;
+function office() {
+  const seat = seats.find(s => s.l === 2 && Math.hypot(s.x - 6.2, s.y - 3.92) < .3), spot = new THREE.Vector3();
+  riser = standing({ group: G.L3, floor: LEVEL[2], photos, seat, grid, blocks: [grid.sets.L3, grid.sets.L3open], surface, still, hots: hots.filter(q => q.lamp && q.l === 2 && Math.abs(q.box.getCenter(spot).x - 5.52) < .4 && Math.abs(spot.z + 4.97) < .4 && spot.y < LEVEL[2] + 1.6),
+    canMatch: () => renderer.xr.isPresenting, lowestHand, moved: () => mirrors(), changed: () => ui(), found: () => { if (audio()) tone(1318, AC.currentTime, .5, .08); },
+    hum(t) { if (!audio()) return; humming?.gain.linearRampToValueAtTime(0, AC.currentTime + .05); humming = null; if (me.l !== 2) return; const now = AC.currentTime, g = humming = AC.createGain(), f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420; g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(.035, now + .15); g.gain.setValueAtTime(.035, now + t); g.gain.linearRampToValueAtTime(0, now + t + .12); f.connect(g); g.connect(out); for (const q of [98, 147.6]) { const o = AC.createOscillator(); o.type = 'sawtooth'; o.frequency.value = q; o.connect(f); o.start(now); o.stop(now + t + .15); } },
+    sit(up) {   // whoever is at the desk goes along. In the headset your own body does that, so nothing is done to your height unless it was made up
+      if (!up && me.seat === riser.spot) me.seat = riser.seat; else if (up && me.seat === riser.seat) { me.seat = riser.spot; if (renderer.xr.isPresenting && camera.position.y > 1.4) rig.position.y = LEVEL[2]; } ui();
+    } });
+  riser.seat = seat; for (const k of ['sessionstart', 'sessionend']) renderer.xr.addEventListener(k, () => setTimeout(riser.draw));
+}
+const atDeskNow = () => !!riser && (me.seat === riser.spot || me.seat === riser.seat);
+function lowestHand() {   // how high the lowest hand is, at its underside
+  const f = renderer.xr.getFrame(), space = renderer.xr.getReferenceSpace(); let low = null; if (!f) return null;
+  for (const { src } of hands) { if (!src) continue; const tip = src.hand?.get('index-finger-tip'), p = tip ? f.getJointPose?.(tip, space) : src.gripSpace && f.getPose(src.gripSpace, space); if (!p) continue; const y = rig.position.y + p.transform.position.y - (tip ? .008 : .03); if (low === null || y < low) low = y; } return low;
 }
 
 // ---------- floors: heights are kept per floor, on a 10 cm grid
@@ -256,7 +276,7 @@ function screens() {
     else if (s.kind === 'menu') { const mat = new THREE.MeshBasicMaterial({ map: drawMenu() }); arts.push(mat); m = quad(s, null, mat); }
     else if (s.kind.startsWith('art')) { const i = s.setup === 'L1' && s.at[1] === .36 && { art0: 14, art2: 15 }[s.kind] || +s.kind.slice(3), a = s.w / s.h, w = a < 1 ? 512 * a : 512, h = a < 1 ? 512 : 512 / a; m = crop(quad(s, null, artMat), (i % 4) * 512 + (512 - w) / 2, (i / 4 | 0) * 512 + (512 - h) / 2, w, h, 2048, 2048); }
     else { const i = +s.kind.slice(4) % 6; m = crop(quad(s, null, monMat), (i % 3) * 512, (i / 3 | 0) * 288, 512, 288, 1536, 864); }
-    m.name = s.kind; g.add(m); if (s.kind === 'conf' || s.kind === 'boss') D3[s.kind] = m;
+    m.name = s.kind; (s.kind === 'desk4' ? riser.desk : g).add(m); if (s.kind === 'conf' || s.kind === 'boss') D3[s.kind] = m;
   }
   drawCabPanel(); drawSwitch(); drawLights(); crew = working(); wired();
 }
@@ -273,6 +293,7 @@ function wired() {
   const size = on => { big = back.visible = on; d.scale.setScalar(on ? GROW : 1); d.position.copy(home); if (on) { d.position.y += d.geometry.parameters.height * (GROW - 1) / 2; d.position.z += .03; } scr.show(); };
   scr = mac.screen(d, bar, [], { on: () => big, press: () => size(!big) }, () => !keys_.can ? [] : [[realDesk.open ? 'Hide my keyboard' : 'See my keyboard', seeKeyboard], ...(realDesk.open ? [[realDesk.adjusting ? 'Done' : 'Adjust window', () => { realDesk.adjust(); mac.draw(); }]] : [])]); D3.deskSmall = () => { if (big && mac.status !== 'live') size(false); };
   realDesk.fit(DESK, [6.2, LEVEL[2] + .812, -4.5, 0]);
+  riser.draw(); pressable(riser.pad, 2);
   for (const [l, at, yaw] of LIGHTS_AT) { const w = .52, h = w * 620 / 900, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: lightPanel.map })), b = new THREE.Mesh(new THREE.BoxGeometry(w + .03, h + .03, .024).translate(0, 0, -.0135), surface({ color: '#c79a4b', metal: true, rough: .3 })); m.add(b); m.position.copy(v3(...at)); m.rotation.y = yaw; m.userData = { rows: lightPanel.rows, size: [w, h] }; floorGroup(l).add(m); pressable(m, l); D3['lights' + l] = m; }
   // working together: a panel beside the lights on every floor
   const others = crew.ui; for (const [l, at, yaw] of MEET_AT) { const w = .52, h = w * 620 / 900, m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: others.map })), b = new THREE.Mesh(new THREE.BoxGeometry(w + .03, h + .03, .024).translate(0, 0, -.0135), surface({ color: '#c79a4b', metal: true, rough: .3 })); m.add(b); m.position.copy(v3(...at)); m.rotation.y = yaw; m.userData = { rows: others.rows, size: [w, h] }; floorGroup(l).add(m); pressable(m, l); D3['meet' + l] = m; }
@@ -294,15 +315,15 @@ function working() {
       setting: { get: () => L.state.setting, set: v => { if (SETTINGS.includes(v)) { L.set({ setting: v }, still); drawLights(); ui(); mirrors(); } } },
       sky: { get: () => L.state.sky, set: v => { if ([0, 1, 2].includes(v)) setSky(v); } },
       off: { get: lamps, set: v => { if (!Array.isArray(v)) return; for (const k of L.levels.keys()) if (L.lampOn(k) === v.includes(k)) L.pressLamp(k, !v.includes(k)); mirrors(); } },
-      fire: { get: () => fire.on, set: v => { if (fire.on !== !!v) ACT.fire(); } }, book: { get: () => book.open, set: v => { if (book.open !== !!v) toggleBook(); } },
+      desk: { get: () => +riser.target.toFixed(3), set: v => riser.follow(v) }, fire: { get: () => fire.on, set: v => { if (fire.on !== !!v) ACT.fire(); } }, book: { get: () => book.open, set: v => { if (book.open !== !!v) toggleBook(); } },
       music: { get: () => stereo.state, set: v => stereo.follow(v), same: v => `${v.title}|${v.on}|${v.on && v.home}` },
     },
   });
 }
 const crewTone = () => ({ Bright: .62, Soft: .55, Low: .43 })[L.state.setting] ?? .55;   // people carry no light of their own, so they are dimmed with the room
 // ---------- your real desk: a window in the one here onto your own keyboard, as in the Runaway Anchor (desk.js)
-const realDesk = makeDesk({ camera, scene: { background: new THREE.Color('#14110f') } }), DESK = { get group() { return G.L3; }, hits: [], glow: () => night ? .45 : 1 }, keys_ = { mixed: false, get can() { return keys_.mixed && renderer.xr.isPresenting; } };   // mixed: this headset can show the real room
-const deskSeat = () => seats.find(s => s.l === 2 && Math.hypot(s.x - 6.2, s.y - 3.92) < .3);
+const realDesk = makeDesk({ camera, scene: { background: new THREE.Color('#14110f') } }), DESK = { get group() { return riser.desk; }, hits: [], glow: () => night ? .45 : 1 }, keys_ = { mixed: false, get can() { return keys_.mixed && renderer.xr.isPresenting; } };   // mixed: this headset can show the real room
+const deskSeat = () => riser.up ? riser.spot : riser.seat;
 // A visit can't change its kind, so the first press ends this one and starts the other straight away. The headset only allows that just after a press has been let go, and if it says no there is a button for it on the page.
 function seeKeyboard() {
   if (realDesk.on) { if (realDesk.open) realDesk.shut(); else { if (me.seat !== deskSeat()) { placeSeat(deskSeat()); } realDesk.reveal(); } mac.draw(); return; }
@@ -398,7 +419,7 @@ function lookThrough(on) {   // the telescope: a long lens on the tallest towers
   if (on === scope || renderer.xr.isPresenting && on) return; scope = on; document.body.classList.toggle('scope', on); camera.near = on ? .5 : .08;
   if (on) { scopeLoad(); before = { ...me }; me.path = null; me.seat = null; me.x = 1.5; me.y = 12.4; me.yaw = .1; me.pitch = .075; height = LEVEL[2] + 1.5; } else if (before) { Object.assign(me, { x: before.x, y: before.y, yaw: 0, pitch: 0 }); const p = nearestFloor(me.x, me.y, 3); if (p) [me.x, me.y] = p; before = null; } shown = ''; ui();
 }
-function runExtras(dt, now) {
+function runExtras(dt, now) { riser?.tick(dt);
   L.tick(dt, me.l); runMirrors();
   dim += ((me.l === 2 && me.x < -5 && me.y < -3.7 ? 1 : 0) - dim) * Math.min(1, dt * 3);   // eyes get used to the hidden room
   lift += (+(meeting() || inTap()) - lift) * Math.min(1, dt * 3);   // and to the corner rooms, which are dim in the morning
@@ -498,12 +519,13 @@ addEventListener('keyup', e => keys.delete(MOVES[e.code])); addEventListener('bl
 const meeting = () => me.l === 1 && me.x > 5 && me.y > 2.5, inTap = () => me.l === 0 && me.x > 3.6 && me.y > .5, nearScreen = () => meeting() || me.l === 2 && me.x > 2.5 && me.y < -3;
 function ui() {
   for (const el of document.querySelectorAll('[data-floor]')) el.setAttribute('aria-current', +el.dataset.floor === me.l && !meeting() && !inTap()); $('meet').setAttribute('aria-current', meeting()); $('taps').setAttribute('aria-current', inTap()); $('light').textContent = 'Outside: ' + SKIES[L.state.sky].toLowerCase(); $('lamps').textContent = 'Lights: ' + L.state.setting.toLowerCase();
-  const sl = nearScreen(); $('stand').hidden = !me.seat; $('unscope').hidden = !scope; $('slides').hidden = !sl; $('tools').hidden = !me.seat && !sl && !scope;
+  const sl = nearScreen(); $('stand').hidden = !me.seat; $('stand').textContent = me.seat?.up ? 'Step away' : 'Stand up'; $('desk').hidden = !atDeskNow(); if (riser) $('desk').textContent = riser.up ? 'Lower the desk' : 'Raise the desk'; $('unscope').hidden = !scope; $('slides').hidden = !sl; $('tools').hidden = !me.seat && !sl && !scope;
 }
 for (const el of document.querySelectorAll('[data-floor]')) el.onclick = () => { visit(+el.dataset.floor); canvas.focus(); };
 $('meet').onclick = () => { visit(1, MEETING); canvas.focus(); };
 $('taps').onclick = () => { visit(0, TAPROOM); canvas.focus(); };
 $('light').onclick = () => { setSky((L.state.sky + 1) % 3); canvas.focus(); }; $('lamps').onclick = () => { setLights(SETTINGS[(SETTINGS.indexOf(L.state.setting) + 1) % 3]); canvas.focus(); }; $('stand').onclick = $('unscope').onclick = () => { stand(); canvas.focus(); };
+$('desk').onclick = () => { audio(); riser.go(riser.up ? 'sit' : 'stand'); canvas.focus(); };
 $('next').onclick = () => board.step(1); $('prev').onclick = () => board.step(-1); $('load').onclick = () => $('file').click();
 $('file').onchange = async e => { const pics = []; for (const f of [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) try { pics.push(await createImageBitmap(f)); } catch {} e.target.value = ''; if (!pics.length) { $('load').textContent = 'Those files are not pictures'; setTimeout(() => { $('load').textContent = 'Use my pictures'; }, 3000); return; } board.use(pics.map(shownPic)); };
 $('hide').onclick = () => { $('help').hidden = true; $('show').hidden = false; canvas.focus(); }; $('show').onclick = () => { $('help').hidden = false; $('show').hidden = true; };
@@ -514,7 +536,7 @@ let asked = null;   // the page was opened with an invitation
 // ---------- headset
 const hands = []; let arrive = null;
 function place(x, y, yaw) { const f = floorAt(x, y) ?? 0; if (yaw !== undefined) { const e = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ'); rig.rotation.y = yaw - e.y; } const c = camera.position.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, rig.rotation.y); rig.position.x = x - c.x; rig.position.z = -y - c.z; me.x = x; me.y = y; me.h = f; me.seat = null; me.inCab = inShaft(x, y) < 1.0; rig.position.y = base() + f; }
-function placeSeat(s) { place(s.x, s.y, s.yaw); me.inCab = false; me.seat = s; me.h = s.z - LEVEL[s.l]; rig.position.y = s.z + SIT_EYE - camera.position.y; }
+function placeSeat(s) { place(s.x, s.y, s.yaw); me.inCab = false; me.seat = s; me.h = s.z - LEVEL[s.l]; const own = camera.position.y, desk = s === riser.spot || s === riser.seat; rig.position.y = s.z + (desk && (s.up ? own > 1.4 : own > .95 && own < 1.4) ? 0 : (s.up ? EYE : SIT_EYE) - own); }   // at the desk you are as high as you really are, so that it can match your own
 // Getting about works as in BC's other VR places: push either thumbstick to 12 o'clock to throw an arc, let go to jump there; either stick to the side turns you 30 degrees.
 // Or point and pull the trigger (or pinch), at the floor, a seat, or anything that works.
 const O = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), GOLD = new THREE.Color(0xf0d396), NO = new THREE.Color(0xc8563f), STEP = new THREE.Matrix4();
@@ -603,7 +625,7 @@ function frame(now) {
       const p = me.path; let go = p.speed * dt, want = null; while (go > 0 && p.pts.length) { const [x, y] = p.pts[0], l = Math.hypot(x - me.x, y - me.y); if (l > .3) want ??= facing(me.x, me.y, x, y); if (l <= go) { me.x = x; me.y = y; go -= l; p.pts.shift(); } else { me.x += (x - me.x) / l * go; me.y += (y - me.y) / l * go; go = 0; } }
       setH(); if (want !== null && !drag) me.yaw += wrap(want - me.yaw) * Math.min(1, dt * 3.5); if (!p.pts.length) { me.path = null; p.then?.(); }
     } else if (me.turn !== undefined) { const d = wrap(me.turn - me.yaw); me.yaw += d * Math.min(1, dt * 3); me.pitch *= 1 - Math.min(1, dt * 4); if (Math.abs(d) < .01) me.turn = undefined; }
-    if (!scope) { const eye = base() + me.h + (me.seat ? SIT_EYE : EYE); height = still || !height || me.inCab && cab.phase !== 'open' || Math.abs(eye - height) > 2.5 ? eye : height + (eye - height) * Math.min(1, dt * 9); }
+    if (!scope) { const eye = base() + me.h + (me.seat ? atDeskNow() && (riser.up ? me.seat.up : riser.moving) ? SIT_EYE + (EYE - SIT_EYE) * riser.k : SIT_EYE : EYE); height = still || !height || me.inCab && cab.phase !== 'open' || Math.abs(eye - height) > 2.5 ? eye : height + (eye - height) * Math.min(1, dt * 9); }
     rig.position.set(me.x, 0, -me.y); camera.position.set(0, height, 0); camera.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
     const r = canvas.clientWidth, h = canvas.clientHeight, key = r + 'x' + h; if (key !== shown && r && h) { shown = key; renderer.setSize(r, h, false); camera.aspect = r / h; camera.fov = scope ? 8.5 : r < h ? 82 : 68; camera.updateProjectionMatrix(); }
   }
@@ -617,5 +639,5 @@ try {
   city(); screens(); asked = crew.wire(); elevatorDoors(); extras(); setupHands(); headsetButton(); $('msg').textContent = 'Polishing the copper'; await wait(30);
   LU.sun.value.copy(SUN); L.onChange(n => { U.dusk.value = n.dusk; U.dark.value = n.dark; artLevel(n); D3.signs.light(n); }); L.begin(); for (let k = 0; k < 2; k++) { mirrors(); while (seen.length) runMirrors(); } surroundings();
   renderer.setAnimationLoop(frame); $('bar').hidden = true; $('go').hidden = false; $('msg').textContent = 'Three floors in an old brewery, with a glass elevator through the copper vats and Minneapolis across the river.'; $('go').focus();
-  window.house = { me, cab, book, fire, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, cabRun: d => runCab(d), signs_: signLoad, surroundings, L, LU, setSky, setLights, mirrors, settle() { L.finish(); while (seen.length) runMirrors(); }, act, hotAt, cabButton, board, mac, stereo, panels, panelAt, crew, falls, hands, sharp, realDesk, deskSeat, keys_, D3 };   // handy in the console and for tests
+  window.house = { me, cab, book, fire, visit, sit, sendCab, setNight, ACT, get seats() { return seats; }, get hots() { return hots; }, get night() { return night; }, get scope() { return scope; }, H, G, U, THREE, walkTo, renderer, scene, rig, camera, floorAt, route, frame, runOnly: d => { runExtras(d, 0); }, cabRun: d => runCab(d), signs_: signLoad, surroundings, L, LU, setSky, setLights, mirrors, settle() { L.finish(); while (seen.length) runMirrors(); }, act, hotAt, cabButton, board, mac, stereo, panels, panelAt, crew, falls, hands, sharp, realDesk, get riser() { return riser; }, deskSeat, keys_, D3 };   // handy in the console and for tests
 } catch (e) { console.error(e); $('bar').hidden = true; $('msg').textContent = 'Own Your Media HQ did not load. Reload the page to try again. (' + e.message + ')'; }
