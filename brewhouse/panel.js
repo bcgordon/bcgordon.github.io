@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-// From BC's Runaway Anchor VR (src/panel.js), in the Brew House's colors.
+// From BC's Runaway Anchor VR (src/panel.js), in Own Your Media HQ's colors.
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
 const texture = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 
