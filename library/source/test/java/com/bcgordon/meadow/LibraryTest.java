@@ -148,7 +148,7 @@ public class LibraryTest {
         online(page());
         open();
         String first = tiles().get(0).place.picture;
-        byte[] other = Files.readAllBytes(Path.of("../../../places/share.jpg"));
+        byte[] other = Files.readAllBytes(Path.of("../../../places/share-micawbers.jpg"));
         web.put(first, other);
         app.pause().resume(); settle();
         assertArrayEquals(other, new Shelf(new File(app.get().getFilesDir(), "site-1"), app.get().getAssets()).get(first));
