@@ -1,4 +1,4 @@
 # GitHub Pages leaves out folders that start with a dot unless they are listed here.
 include: [".well-known"]
-# The library app's code; the page and the APK beside it are published.
-exclude: ["library/source"]
+# The library app's code (the page and the APK beside it are published), and the tests.
+exclude: ["library/source", "tests"]

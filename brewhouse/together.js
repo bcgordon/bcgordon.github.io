@@ -7,24 +7,31 @@ import { customizer } from './people/customizer.js';
 import { voices } from './people/voices.js';
 import { newCode, tidy, pretty, whole, memory } from './link.js';
 import { panel, INK } from './panel.js';
+import { friends, nameFrom } from './friends/friends.js'; import { board, friendsOn, doorstep } from './friends/board.js';
 
-export const MOST = 3; const KEYS = ['23456789AB', 'CDEFGHJKMN', 'PQRSTVWXYZ'], PLACE = 'lifeinthemeadow.com/brewhouse';
+export const MOST = 3; const PLACE = 'lifeinthemeadow.com/brewhouse';
 const mine = memory('brew-house-room'), myName = memory('brew-house-name'), myLook = memory('brew-house-look'), $ = id => document.getElementById(id);
 const { person, known, PLAIN } = avatars;
 const cleanName = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 24);
 
 // h: what the building lends us. { scene, rig, camera, renderer, me, cab, base(), L, board, stereo, hands, still, chime(in), sendCab(l), acts: { id: () => ... }, states: { key: { get, set } }, screens: [meshes], ui(), aside(list) }
 export function together(h) {
-  let room = null, busy = false, code = '', note = '', dial = null, micNote = '', trouble = '', mates = new Map(), last = {}, local = {}, sent = 0, checked = 0, cabWish = null, empty = 0, landed = false, away = null; const sound = voices();
+  let room = null, busy = false, code = '', note = '', micNote = '', trouble = '', mates = new Map(), last = {}, local = {}, sent = 0, checked = 0, cabWish = null, empty = 0, landed = false, away = null; const sound = voices();
   const ui = panel(900, 620), link = () => `${location.origin}${location.pathname.replace(/index\.html$/, '')}#with=${code}`;
   // how you look: kept in this browser, and told to the others as you change it
   let looking = false; const you = customizer({ avatars, renderer: h.renderer, look: known(myLook.get()) || known(memory('meadows-look').get()), changed: l => { myLook.set(l); room?.set({ look: l }); } }), look = () => you.look; if (myLook.get() !== you.look) myLook.set(you.look);
   you.onChange(() => { if (looking) draw(); portrait(); });
   const own = () => { let c = mine.get(); if (!whole(c)) { c = newCode(); mine.set(c); } return c; };
 
+  // ---------- friends you have met before, here or in any of the other places on lifeinthemeadow.com (friends/). They ring, and you let them in
+  if (!myName.get()) myName.set(nameFrom('brew-house-name'));
+  const F = friends({ salt: 'own your media hq', app: 'in the building', name: () => myName.get(), room: () => room, code: () => code, full: () => !!room && mates.size + 1 >= MOST, changed: () => { draw(); h.ui(); }, rang() { h.chime(true); if (!h.renderer.xr.isPresenting && $('together').hidden) show(); },
+    async host() { if (!room) { while (busy) await new Promise(ok => setTimeout(ok, 100)); await join(newCode()); } return code; }, async come(c) { const t = tidy(c); if (!whole(t)) return; if (room) leave(); await join(t); } });
+  let show = () => {}, drawFriends = () => {}; const B = board(ui, F, { ink: INK, long: 8, title: 'Work together', words: `Up to ${MOST} people here at once: see each other, talk, and share the screen, the lights and the music.`, start: ['Start a meeting', () => join()], join: c => join(c), name: () => myName.get(), rename: s => { myName.set(cleanName(s)); const i = $('myname'); if (i && document.activeElement !== i) i.value = myName.get(); }, look: () => { looking = true; draw(); }, note: () => note, draw: () => draw() });
+
   // ---------- coming and going
   async function join(with_ = own(), name = myName.get()) {
-    if (room || busy) return; busy = true; code = tidy(with_); note = 'Connecting\u2026'; trouble = micNote = ''; dial = null; landed = false; last = {}; local = {}; for (const k in h.states) local[k] = JSON.stringify(h.states[k].get()); draw();
+    if (room || busy) return; busy = true; code = tidy(with_); note = 'Connecting\u2026'; trouble = micNote = ''; F.hush(); landed = false; last = {}; local = {}; for (const k in h.states) local[k] = JSON.stringify(h.states[k].get()); draw();
     try {
       const shared = { screen: { kind: 'board', n: 0 }, cab: null, ...Object.fromEntries(Object.keys(h.states).map(k => [k, null])) };
       const r = await gather({ site: 'own-your-media-hq', code, max: MOST, kind: 'person', name: cleanName(name) || 'Guest', shared, on: { people, pose, gone, voice: hear, said, shared: changed, picture, slide, turn: s => h.board.step(s), full, trouble: (c, t) => { if (/turn|handshake|peer|link|connect/i.test(c)) note = 'Someone is here, but your two networks won\u2019t connect.'; console.warn(c, t); draw(); } } });
@@ -69,7 +76,7 @@ export function together(h) {
     if (!h.states[k]) return; last[k] = JSON.stringify(v); if (last[k] !== JSON.stringify(h.states[k].get())) h.states[k].set(v); local[k] = JSON.stringify(h.states[k].get());
   }
   function check() { for (const k in h.states) { const v = h.states[k].get(); if (v === undefined) continue; const s = JSON.stringify(v), key = h.states[k].same ? h.states[k].same(v) : s, was = local[k + '='] ?? local[k]; if (key === was) { local[k + '='] = key; continue; } local[k + '='] = key; local[k] = s; const theirs = last[k] && (h.states[k].same ? h.states[k].same(JSON.parse(last[k])) : last[k]); if (key !== theirs) { last[k] = s; room.put(k, v); } } }
-  const said = (type, id) => { if (type === 'act' && Object.hasOwn(h.acts, id)) h.acts[id](); }, acted = id => { if (room && Object.hasOwn(h.acts, id)) room.say('act', id); }, called = l => { if (room) room.put('cab', { to: l, k: Date.now(), by: room.me }); };
+  const said = (type, id, from) => { if (type === 'mate') { F.told(id, from); return; } if (type === 'act' && Object.hasOwn(h.acts, id)) h.acts[id](); }, acted = id => { if (room && Object.hasOwn(h.acts, id)) room.say('act', id); }, called = l => { if (room) room.put('cab', { to: l, k: Date.now(), by: room.me }); };
 
   // ---------- one shared picture, on the big screens
   const video = Object.assign(document.createElement('video'), { autoplay: true, playsInline: true, muted: true }), film = new THREE.VideoTexture(video); film.colorSpace = THREE.SRGBColorSpace; film.generateMipmaps = true; film.minFilter = THREE.LinearMipmapLinearFilter; film.anisotropy = 4;
@@ -81,8 +88,9 @@ export function together(h) {
 
   // ---------- every frame
   const ears = { p: new THREE.Vector3(), ahead: new THREE.Vector3(), up: new THREE.Vector3() };
+  const step = doorstep(THREE, h, ui, F);   // somebody rings while you are in a headset
   function tick(dt, now) {
-    if (!room) return; if (cabWish !== null && h.cab.phase === 'open') { const l = cabWish; cabWish = null; if (h.cab.l !== l) h.sendCab(l); }
+    step.tick(); if (!room) return; if (cabWish !== null && h.cab.phase === 'open') { const l = cabWish; cabWish = null; if (h.cab.l !== l) h.sendCab(l); }
     send(now); if (now - checked > 200) { checked = now; check(); }
     h.camera.getWorldPosition(ears.p); h.camera.getWorldQuaternion(Q); ears.ahead.set(0, 0, -1).applyQuaternion(Q); ears.up.set(0, 1, 0).applyQuaternion(Q); const vr = h.renderer.xr.isPresenting; if (room.card.vr !== vr) room.set({ vr });
     pics.forEach((p, i) => { p.g.visible = !!video.srcObject && h.me.l === i + 1; });   // only where you can see it: every new frame costs the headset something
@@ -99,17 +107,12 @@ export function together(h) {
   // ---------- the panel on the wall, on every floor
   function draw() {
     const p = ui; p.clear(); if (looking) { you.paint(p.g, p.W, p.H, p.zone, { done: () => { looking = false; draw(); } }); p.done(); page(); return; } const line = (s, y, o = {}) => p.text(s, 40, y, { size: 32, weight: 500, color: INK.soft, max: 820, ...o });
-    if (dial !== null) {
-      p.text('Type the code you were given', 40, 74, { size: 42, weight: 900 }); p.text(dial ? (dial.length > 4 ? pretty(dial) : dial) : '\u2014', 450, 168, { size: 78, weight: 900, color: INK.gold, align: 'center' });
-      KEYS.forEach((r, i) => [...r].forEach((c, j) => p.button(c, 30 + j * 84.6, 200 + i * 92, 76, 82, () => { if (dial.length < 8) dial += c; draw(); }, { size: 44 })));
-      p.button('Cancel', 30, 500, 230, 96, () => { dial = null; draw(); }, { size: 40 }); p.button('Delete', 280, 500, 230, 96, () => { dial = dial.slice(0, -1); draw(); }, { size: 40 }); p.button('Join', 530, 500, 340, 96, () => { if (whole(dial)) join(dial); }, { size: 44, on: whole(dial) });
-    } else if (!room) {
-      p.text('Work together', 40, 84, { size: 54, weight: 900 }); line(`Up to ${MOST} people here at once: see each other, talk,`, 146); line('and share the screen, the lights and the music.', 188);
-      p.button(busy ? 'Connecting\u2026' : 'Start a meeting', 40, 236, 820, 130, () => join(), { on: true, size: 52 }); p.button('Join with a code', 40, 386, 480, 110, () => { dial = ''; draw(); }, { size: 44 }); p.button('My look', 540, 386, 320, 110, () => { looking = true; draw(); }, { size: 44 }); if (note && !busy) p.text(note, 40, 566, { size: 32, weight: 600, color: INK.gold, max: 820 });
-    } else {
+    if (busy && !F.knock) { p.text('Connecting\u2026', 450, 300, { size: 54, weight: 900, align: 'center' }); p.done(); page(); return; }
+    if (B.draw(!!room)) { p.done(); page(); return; }
+    {
       p.text(`Meeting code  ${pretty(code)}`, 40, 78, { size: 48, weight: 900, color: INK.gold, max: 820 }); line(`Others open ${PLACE} and press Meet.`, 126, { size: 29 });
-      const list = [{ name: `${room.card.name} (you)`, muted: room.card.muted }, ...mates.values()]; for (let i = 0; i < MOST; i++) { const m = list[i], y = 156 + i * 80; p.box(40, y, 820, 70, m ? INK.lift : INK.deep, 14); p.text(m ? m.name : 'Empty place', 66, y + 48, { size: 36, weight: m ? 700 : 400, color: m ? INK.cream : INK.soft, max: 560 }); if (m) p.text(m.sharing ? 'sharing' : m.muted ? 'muted' : 'talking', 834, y + 47, { size: 30, weight: 500, align: 'right', color: m.muted ? INK.soft : INK.gold }); }
-      p.text(micNote || note || (list.length === 1 ? 'Waiting for the others.' : ''), 40, 440, { size: 30, weight: 500, color: INK.soft, max: 820 });
+      const list = [{ name: `${room.card.name} (you)`, muted: room.card.muted }, ...mates.values()]; for (let i = 0; i < MOST; i++) { const m = list[i], y = 156 + i * 80; p.box(40, y, 820, 70, m ? INK.lift : INK.deep, 14); p.text(m ? m.name : 'Empty place', 66, y + 48, { size: 36, weight: m ? 700 : 400, color: m ? INK.cream : INK.soft, max: 560 }); if (!m && i === list.length && !F.via && F.all.some(q => !F.isHere(q.key))) p.button('Ask a friend over', 500, y + 6, 352, 58, () => B.go('pick'), { size: 30, on: true }); if (m) p.text(m.sharing ? 'sharing' : m.muted ? 'muted' : 'talking', 834, y + 47, { size: 30, weight: 500, align: 'right', color: m.muted ? INK.soft : INK.gold }); }
+      p.text(micNote || note || F.note || (list.length === 1 ? 'Waiting for the others.' : ''), 40, 440, { size: 30, weight: 500, color: INK.soft, max: F.via ? 600 : 820 }); if (F.via) p.button('Never mind', 660, 402, 200, 56, () => F.stop(), { size: 28 });
       p.button(room.card.muted ? 'Talk' : 'Mute me', 40, 470, 260, 120, () => talk(room.card.muted), { on: !room.card.muted, size: 46 }); p.button('Leave', 320, 470, 260, 120, () => leave(), { size: 46 }); p.button('My look', 600, 470, 260, 120, () => { looking = true; draw(); }, { size: 46 });
     }
     p.done(); page();
@@ -119,19 +122,21 @@ export function together(h) {
   function portrait() { const g = $('face')?.getContext('2d'); if (g) g.drawImage(you.picture, 40, 0, 280, 280, 0, 0, 240, 240); }   // the top of the picture of you
   let choosing = false, card = null; function choose(on) { choosing = on; card ||= you.card($('looks'), { done: () => { choose(false); $(room ? 'relook' : 'mylook').focus(); } }); page(); if (on) { $('together').scrollTop = 0; $('looks').querySelector('button').focus(); } }
   function page() {
-    if (!$('together')) return; const on = !!room; $('meetup').textContent = on ? `Meeting (${mates.size + 1} of ${MOST})` : busy ? 'Connecting\u2026' : 'Meet'; $('meetup').setAttribute('aria-current', on); $('mute').hidden = !on; if (on) { $('mute').textContent = room.card.muted ? 'Unmute' : 'Mute'; }
-    $('before').hidden = on || choosing; $('during').hidden = !on || choosing; $('looks').hidden = !choosing; $('mnote').hidden = choosing; $('joinit').disabled = busy; $('joinit').textContent = busy ? 'Connecting\u2026' : invited() ? 'Join the meeting' : 'Start a meeting'; $('mnote').textContent = micNote || note; if (!on) return;
+    if (!$('together')) return; drawFriends(); const on = !!room; $('meetup').textContent = F.knock ? 'Someone\u2019s at the door' : on ? `Meeting (${mates.size + 1} of ${MOST})` : busy ? 'Connecting\u2026' : 'Meet'; $('meetup').setAttribute('aria-current', on); $('mute').hidden = !on; if (on) { $('mute').textContent = room.card.muted ? 'Unmute' : 'Mute'; }
+    $('before').hidden = on || choosing; $('during').hidden = !on || choosing; $('looks').hidden = !choosing; $('mnote').hidden = choosing; $('joinit').disabled = busy; $('joinit').textContent = busy ? 'Connecting\u2026' : invited() ? 'Join the meeting' : 'Start a meeting'; $('mnote').textContent = micNote || note; $('pals').hidden = choosing; if (!on) return;
     $('roomcode').textContent = pretty(code); $('who').replaceChildren(...[`${room.card.name} (you)`, ...[...mates.values()].map(m => m.name)].map(t => Object.assign(document.createElement('li'), { textContent: t }))); $('sharing').hidden = !canShare(); $('sharing').textContent = room.sharing ? 'Stop sharing my screen' : 'Share my screen';
   }
   const invited = () => { const c = tidy($('with').value); return c && c !== mine.get() ? c : ''; };
   function wire() {
     const box = $('together'), at = tidy(decodeURIComponent(location.hash.match(/with=([^&]+)/)?.[1] || '')); $('myname').value = myName.get(); if (whole(at)) $('with').value = pretty(at);
     const open = () => { box.hidden = false; choosing = false; page(); you.snap(); portrait(); (room ? $('copy') : $('myname')).focus(); }, shut = () => { box.hidden = true; h.canvas.focus(); };
+    show = open; const named = f => { if (!myName.get()) myName.set(cleanName($('myname').value)); if (myName.get()) { h.audio(); f(); return; } note = 'First, enter your name, so your friend knows it\u2019s you.'; page(); $('myname').focus(); };
+    drawFriends = friendsOn($('pals'), F, { go: named, inside: () => !!room }); $('myname').oninput = () => { myName.set(cleanName($('myname').value)); if (/^First, enter/.test(note)) note = ''; draw(); }; F.attend();
     $('meetup').onclick = () => box.hidden ? open() : shut(); $('shutit').onclick = shut; box.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') shut(); }); $('with').oninput = page;
-    $('form').onsubmit = e => { e.preventDefault(); h.audio(); const c = invited(); if (c && !whole(c)) { note = 'That code should have eight letters and numbers.'; page(); return; } myName.set(cleanName($('myname').value)); join(c || own(), $('myname').value); };
+    $('form').onsubmit = e => { e.preventDefault(); h.audio(); const c = invited(); if (c && !whole(c)) { note = 'That code should have eight letters and numbers.'; page(); return; } named(() => join(c || own(), $('myname').value)); };
     $('mylook').onclick = $('relook').onclick = () => choose(true); $('mute').onclick = () => { talk(room.card.muted); h.canvas.focus(); }; $('leaveit').onclick = () => leave(); $('sharing').onclick = share;
     $('copy').onclick = async () => { try { await navigator.clipboard.writeText(link()); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = link(); } setTimeout(() => { $('copy').textContent = 'Copy the invite link'; }, 4000); };
     return whole(at) ? open : null;
   }
-  draw(); return { ui, hears: id => sound.has(id), draw, join, leave, talk, share, tick, bodies: () => [...mates.values()].flatMap(m => m.body ? [m.body.group] : []), acted, called, near, wire, mates, get on() { return !!room; }, get room() { return room; }, get code() { return code; }, get note() { return note; }, get film() { return away; }, look, you, choose };
+  draw(); return { ui, step: step.mesh, friends: F, board: B, hears: id => sound.has(id), draw, join, leave, talk, share, tick, bodies: () => [...mates.values()].flatMap(m => m.body ? [m.body.group] : []), acted, called, near, wire, mates, get on() { return !!room; }, get room() { return room; }, get code() { return code; }, get note() { return note; }, get film() { return away; }, look, you, choose };
 }
