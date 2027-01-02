@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<!-- Runs the library's real code on a simulated Android, without a headset: mvn -q test -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.bcgordon</groupId><artifactId>library-test</artifactId><version>1</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <built>/tmp/library-build</built>
+  </properties>
+  <dependencies>
+    <dependency><groupId>org.robolectric</groupId><artifactId>robolectric</artifactId><version>4.14.1</version><scope>test</scope>
+      <!-- Only in Google's own Maven, and as a kind Maven can't use: java/androidx has the few parts Robolectric calls. -->
+      <exclusions><exclusion><groupId>androidx.test</groupId><artifactId>*</artifactId></exclusion><exclusion><groupId>androidx.test.espresso</groupId><artifactId>*</artifactId></exclusion></exclusions></dependency>
+    <dependency><groupId>org.robolectric</groupId><artifactId>android-all</artifactId><version>14-robolectric-10818077</version><scope>provided</scope></dependency>
+    <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+  </dependencies>
+  <build>
+    <directory>/tmp/library-test</directory>
+    <testSourceDirectory>java</testSourceDirectory>
+    <testResources><testResource><directory>resources</directory><filtering>true</filtering></testResource></testResources>
+    <plugins>
+      <plugin><groupId>org.codehaus.mojo</groupId><artifactId>build-helper-maven-plugin</artifactId><version>3.6.0</version>
+        <executions><execution><id>app</id><phase>generate-sources</phase><goals><goal>add-source</goal></goals>
+          <configuration><sources><source>${basedir}/../java</source><source>${built}/gen</source></sources></configuration></execution></executions></plugin>
+      <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+      <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>
+        <configuration><systemPropertyVariables><robolectric.usePreinstrumentedJars>false</robolectric.usePreinstrumentedJars></systemPropertyVariables></configuration></plugin>
+    </plugins>
+  </build>
+</project>
