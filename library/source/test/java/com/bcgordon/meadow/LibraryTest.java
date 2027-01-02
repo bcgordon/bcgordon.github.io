@@ -128,7 +128,7 @@ public class LibraryTest {
     }
 
     @Test public void aNewNameAndANewPlaceArriveByThemselves() throws Exception {
-        String seventh = "<a class=\"place\" href=\"/seventh/\"><img src=\"/places/hq.jpg\" alt=\"\"><div><h2>Salt &amp; Pepper</h2><p>New.</p></div></a>\n</main>";
+        String seventh = "<a class=\"place\" href=\"/seventh/\"><img src=\"/places/hq-third-floor.jpg\" alt=\"\"><div><h2>Salt &amp; Pepper</h2><p>New.</p></div></a>\n</main>";
         online(page().replaceFirst("<h2>[^<]*</h2>", "<h2>Renamed</h2>").replace("</main>", seventh));
         open();
         assertEquals("Renamed", names().get(0));
