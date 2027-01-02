@@ -151,7 +151,7 @@ public class LibraryTest {
         byte[] other = Files.readAllBytes(Path.of("../../../places/share-bar.jpg"));
         web.put(first, other);
         app.pause().resume(); settle();
-        assertArrayEquals(other, new Shelf(new File(app.get().getFilesDir(), "site-1"), app.get().getAssets()).get(first));
+        assertArrayEquals(other, new Shelf(new File(app.get().getFilesDir(), "site-2"), app.get().getAssets()).get(first));
     }
 
     @Test public void aPageWithoutTilesIsNotBelieved() throws Exception {

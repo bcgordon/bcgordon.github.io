@@ -10,4 +10,4 @@ A window in the Quest with the front page's tiles. Each one opens its place in t
 
 `test/` runs the real code on a simulated Android, and draws what it looks like in `/tmp/library-pictures`: build first, then `cd test && mvn -q test`.
 
-The icon is `icon.svg`, drawn at 512 by 512 into `res/`. The fonts are Cormorant Garamond and Inter, under the Open Font License in `assets/fonts`.
+The icon is Queen Anne's lace, BC's pick: `icon.svg`, drawn at 512 by 512 into `res/`. The fonts are Cormorant Garamond and Inter, under the Open Font License in `assets/fonts`.
