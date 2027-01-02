@@ -1,5 +1,6 @@
 // Own Your Media HQ: a three-floor office in an old brewery that you can walk through. Mouse and keys, touch, and WebXR headsets.
 // The model (house-0.bin, house-1.bin, house.json, t/light-*.jpg) comes from the Blender scene brew.py by way of bakeb.py; the pictures in t/ from texb.py and city.py.
+// Changed since, in these files only (not in brew.py, so do the same there before building the model again): on the second floor the cafe table at (-3.1, 3.35), its two chairs, its plant and their shadows are gone.
 // Units are metres. Scene data is z-up (x, y, height); three.js is y-up, so (x, y, h) becomes (x, h, -y).
 import * as THREE from 'three';
 import { surface, glass as glassMat, lighting, U as LU, SETTINGS, SKIES } from './lights.js';
