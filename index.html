@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Life in the Meadow</title>
-<meta name="description" content="Four places to walk around in, in a VR headset or any browser.">
+<meta name="description" content="Six places to walk around in, in a VR headset or any browser.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0a1628">
 <meta property="og:title" content="Life in the Meadow">
-<meta property="og:description" content="Four places to walk around in, in a VR headset or any browser.">
+<meta property="og:description" content="Six places to walk around in, in a VR headset or any browser.">
 <meta property="og:image" content="https://lifeinthemeadow.com/places/share.jpg">
 <meta property="og:url" content="https://lifeinthemeadow.com/">
 <meta name="twitter:card" content="summary_large_image">
@@ -21,7 +21,7 @@ body{min-height:100vh;min-height:100svh;display:flex;flex-direction:column;backg
 header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 32px;padding:20px clamp(18px,2.6vw,40px)}
 h1{font:italic 400 clamp(36px,4vw,52px)/1.05 "Cormorant Garamond",Georgia,serif}
 header p{color:var(--soft)}
-main{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(300px,1fr);gap:4px}
+main{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(300px,1fr);gap:4px}
 a{color:inherit}
 .place{position:relative;display:flex;align-items:flex-end;overflow:hidden;text-decoration:none;background:#14253f}
 .place img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .6s ease-out}
@@ -36,6 +36,7 @@ footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
 footer a{display:inline-flex;align-items:center;min-height:48px;text-underline-offset:4px}
 footer a:hover{color:var(--pale)}
 footer a:focus-visible{outline:3px solid var(--water);outline-offset:4px}
+@media(max-width:1080px){main{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){main{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto}.place{min-height:300px}}
 @media(prefers-reduced-motion:reduce){.place img{transition:none}.place:hover img{transform:none}}
 </style>
@@ -43,13 +44,15 @@ footer a:focus-visible{outline:3px solid var(--water);outline-offset:4px}
 <body>
 <header>
 <h1>Life in the Meadow</h1>
-<p>Four places to walk around in. Pick one to go in.</p>
+<p>Six places to walk around in. Pick one to go in.</p>
 </header>
 <main>
 <a class="place" href="/runaway-anchor-vr/"><img src="/places/runaway-anchor.jpg" alt="" style="object-position:40% 35%"><div><h2>The Runaway Anchor</h2><p>A desert island at sunset, with a treehouse, a shipwreck and more under the sand.</p></div></a>
 <a class="place" href="/runaway-anchor-bookstore/"><img src="/places/meadows.jpg" alt="" style="object-position:50% 40%"><div><h2>The Meadows</h2><p>A bookstore and coffee shop on Fifth Avenue, with the fire going.</p></div></a>
 <a class="place" href="/brewhouse/"><img src="/places/hq.jpg" alt="" style="object-position:50% 25%"><div><h2>Own Your Media HQ</h2><p>Three floors of an old Minneapolis brewery, with a glass elevator up through the copper vats.</p></div></a>
 <a class="place" href="/osso/"><img src="/places/osso.jpg" alt="" style="object-position:50% 45%"><div><h2>Osso VR campus</h2><p>White terraces above the sea, with one room for talks, meetings and desk work.</p></div></a>
+<a class="place" href="/runaway-anchor-vr/dream.html"><img src="/places/dream-house.jpg" alt="" style="object-position:40% 50%"><div><h2>The Dream House</h2><p>A white house in the forest, where some of the doors open onto somewhere else.</p></div></a>
+<a class="place" href="https://stillwater.place/village/"><img src="/places/village.jpg" alt="" style="object-position:62% 50%"><div><h2>The Village</h2><p>A storybook village to wander, with a castle on the hill, a canal and a harbor.</p></div></a>
 </main>
 <footer>
 <span>For VR, open lifeinthemeadow.com in the headset’s browser, pick a place and choose Enter VR. A computer or phone works too.</span>
